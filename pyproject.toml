@@ -29,7 +29,8 @@ requirements = [
     "aiohttp==3.14.5",
     "orjson==3.13.0",
 ]
-requirements-test = [
+[dependency-groups]
+test = [
     "aioresponses==0.7.9",
     "mypy==2.4.1",
     "packaging==26.3",
@@ -40,7 +41,8 @@ requirements-test = [
     "tomlkit==0.15.2",
     "ty==0.0.104",
 ]
-requirements-dev = [
+dev = [
+    {include-group = "test"},
     "pre-commit==4.7.0",
     "uv==0.13.6",
 ]
@@ -51,7 +53,7 @@ requirements-dev = [
 "Forum" = "https://community.home-assistant.io/t/deconz-official-thread/"
 
 [project.scripts]
-pydeconz = "pydeconz.__main__:cli"
+pydeconz = "pydeconz.cli:cli"
 
 [tool.setuptools.packages.find]
 include = ["pydeconz*"]

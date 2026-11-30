@@ -79,16 +79,20 @@ def main() -> None:
             check=True,
         )
         executable = bin_dir / ("pydeconz.exe" if os.name == "nt" else "pydeconz")
-        result = subprocess.run(
+        for command in (
             [str(executable), "--help"],
-            cwd=root,
-            env=env,
-            check=True,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        if "usage:" not in result.stdout or "api_key" not in result.stdout:
-            raise RuntimeError(f"Unexpected CLI help: {result.stdout!r}")
+            [str(python), "-m", "pydeconz", "--help"],
+        ):
+            result = subprocess.run(
+                command,
+                cwd=root,
+                env=env,
+                check=True,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            if "usage:" not in result.stdout or "api_key" not in result.stdout:
+                raise RuntimeError(f"Unexpected CLI help: {result.stdout!r}")
         sys.stdout.write("Installed wheel, py.typed, and CLI passed.\n")
 
 
