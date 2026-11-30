@@ -54,7 +54,7 @@ def test_setup_uses_managed_python_and_locked_dependencies(tmp_path: Path) -> No
     assert calls[2].startswith(
         "sync --locked --all-extras --all-groups --inexact --python "
     )
-    assert calls[3] == "run --locked --no-sync pre-commit install --install-hooks"
+    assert calls[3] == "run --locked --no-sync prek install --prepare-hooks"
 
 
 def test_setup_refuses_uv_python_symlink(tmp_path: Path) -> None:

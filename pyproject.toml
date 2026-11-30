@@ -43,7 +43,7 @@ test = [
 ]
 dev = [
     {include-group = "test"},
-    "pre-commit==4.7.0",
+    "prek==0.5.12",
     "uv==0.13.10",
 ]
 
