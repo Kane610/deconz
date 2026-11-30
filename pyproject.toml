@@ -38,7 +38,7 @@ test = [
     "pytest-aiohttp==1.1.1",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
-    "tomlkit==0.15.2",
+    "tomlkit==0.15.3",
     "ty==0.0.104",
 ]
 dev = [
