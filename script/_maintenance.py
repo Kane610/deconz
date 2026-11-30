@@ -308,8 +308,14 @@ def update_dependencies(*, version: str | None = None) -> bool:
         document["build-system"]["requires"],
         project["dependencies"],
         *project.get("optional-dependencies", {}).values(),
+        *document.get("dependency-groups", {}).values(),
     ]
-    requirements = [Requirement(value) for array in arrays for value in array]
+    requirements = [
+        Requirement(value)
+        for array in arrays
+        for value in array
+        if isinstance(value, str)
+    ]
     for requirement in requirements:
         if requirement.url:
             raise ValueError(
@@ -318,6 +324,8 @@ def update_dependencies(*, version: str | None = None) -> bool:
     versions = resolve_versions(requirements, floors[0])
     for array in arrays:
         for index, value in enumerate(array):
+            if not isinstance(value, str):
+                continue
             requirement = Requirement(value)
             name = canonicalize_name(requirement.name)
             if name not in versions:
@@ -357,7 +365,16 @@ def validate() -> None:
         )
         env.pop("VIRTUAL_ENV", None)
         command(UV, "lock", "--check", env=env)
-        command(UV, "sync", "--locked", "--all-extras", "--python", "3.14", env=env)
+        command(
+            UV,
+            "sync",
+            "--locked",
+            "--all-extras",
+            "--all-groups",
+            "--python",
+            "3.14",
+            env=env,
+        )
         python = str(environment / "bin" / "python")
         for args in (
             ("ruff", "check", "pydeconz", "tests", "script"),

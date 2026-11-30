@@ -26,7 +26,7 @@ To set up the repository for development, run:
 
    ./script/setup.sh
 
-The script installs ``uv`` if needed, manages a project-local Python installation and virtual environment, synchronizes locked dependencies (including test and dev extras), and installs pre-commit hooks. The root-level ``setup.sh`` remains available as a compatibility entrypoint.
+The script installs ``uv`` if needed, manages a project-local Python installation and virtual environment, synchronizes locked runtime extras and test/development dependency groups, and installs pre-commit hooks. The root-level ``setup.sh`` remains available as a compatibility entrypoint.
 
 Run the isolated CI checks locally with:
 

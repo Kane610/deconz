@@ -64,5 +64,5 @@ if [ -e "$UV_PROJECT_ENVIRONMENT" ] || [ -L "$UV_PROJECT_ENVIRONMENT" ]; then
 	fi
 fi
 
-"$UV_BIN" sync --locked --all-extras --inexact --python "$PYTHON_BIN"
+"$UV_BIN" sync --locked --all-extras --all-groups --inexact --python "$PYTHON_BIN"
 "$UV_BIN" run --locked --no-sync pre-commit install --install-hooks

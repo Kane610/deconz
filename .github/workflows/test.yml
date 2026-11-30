@@ -42,10 +42,10 @@ jobs:
             pyproject.toml
             uv.lock
       - name: Install uv
-        run: python -m pip install ".[requirements-dev]"
+        run: python -m pip install "uv==0.13.6"
       - name: Install locked dependencies
         run: |
-          uv sync --locked --all-extras --python 3.14
+          uv sync --locked --all-extras --all-groups --python 3.14
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Run ${{ matrix.name }}
         id: check

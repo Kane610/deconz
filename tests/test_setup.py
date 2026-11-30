@@ -51,7 +51,9 @@ def test_setup_uses_managed_python_and_locked_dependencies(tmp_path: Path) -> No
     calls = log.read_text(encoding="utf-8").splitlines()
     assert calls[0] == "python install --upgrade --no-bin 3.14"
     assert calls[1] == "python find --no-project --system --managed-python 3.14"
-    assert calls[2].startswith("sync --locked --all-extras --inexact --python ")
+    assert calls[2].startswith(
+        "sync --locked --all-extras --all-groups --inexact --python "
+    )
     assert calls[3] == "run --locked --no-sync pre-commit install --install-hooks"
 
 
