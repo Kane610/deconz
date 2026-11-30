@@ -44,7 +44,7 @@ test = [
 dev = [
     {include-group = "test"},
     "pre-commit==4.7.0",
-    "uv==0.13.6",
+    "uv==0.13.10",
 ]
 
 [project.urls]
