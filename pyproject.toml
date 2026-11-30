@@ -32,13 +32,17 @@ requirements = [
 requirements-test = [
     "aioresponses==0.7.9",
     "mypy==2.4.1",
+    "packaging==26.3",
     "pytest==9.2.0",
     "pytest-aiohttp==1.1.1",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
+    "tomlkit==0.15.2",
+    "ty==0.0.104",
 ]
 requirements-dev = [
-    "pre-commit==4.7.0"
+    "pre-commit==4.7.0",
+    "uv==0.13.6",
 ]
 
 [project.urls]
@@ -47,7 +51,7 @@ requirements-dev = [
 "Forum" = "https://community.home-assistant.io/t/deconz-official-thread/"
 
 [project.scripts]
-pydeconz = "pydeconz.__main__:main"
+pydeconz = "pydeconz.__main__:cli"
 
 [tool.setuptools.packages.find]
 include = ["pydeconz*"]
@@ -82,12 +86,13 @@ warn_unused_ignores = true
 [tool.pytest.ini_options]
 addopts = "--cov=pydeconz --cov-report term-missing"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 log_cli = false
 log_cli_level = "DEBUG"
 testpaths = ["tests"]
 
 [tool.ruff]
-src = ["pydeconz", "tests"]
+src = ["pydeconz", "tests", "script"]
 target-version = "py314"
 lint.select = [
     "B002", # Python does not support the unary prefix increment

@@ -79,7 +79,8 @@ async def main(host: str, port: int, api_key: str) -> None:
         await session.close()
 
 
-if __name__ == "__main__":
+def cli() -> None:
+    """Run the command-line interface."""
     parser = argparse.ArgumentParser()
     parser.add_argument("host", type=str)
     parser.add_argument("api_key", type=str)
@@ -105,3 +106,7 @@ if __name__ == "__main__":
 
     except KeyboardInterrupt:
         LOGGER.info("Keyboard interrupt")
+
+
+if __name__ == "__main__":
+    cli()
