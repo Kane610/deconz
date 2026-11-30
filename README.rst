@@ -46,3 +46,8 @@ Maintenance commands:
    uv run --locked python script/check_install.py
 
 Dependency updates select stable releases compatible with the minimum supported Python. Review all resulting changes, especially major-version updates. The publication commands validate in an isolated environment before committing or pushing; they require an up-to-date checkout, Git, an authenticated GitHub CLI, and ``origin`` pointing to this GitHub repository. Version bumps must start from a clean, up-to-date ``master`` branch. Dependency publication can also update the existing open same-repository PR for the current branch; only ``pyproject.toml`` and ``uv.lock`` may have changes, and partially staged edits must be resolved first. Creating a PR does not publish a release or upload to PyPI.
+
+Release attestations
+--------------------
+
+The release workflow in ``.github/workflows/pythonpublish.yml`` builds distributions separately from publishing and uses PyPI Trusted Publishing with PEP 740 attestations enabled. To authorize it, configure a GitHub Actions trusted publisher for the ``pydeconz`` project on PyPI with owner ``Kane610``, repository ``deconz``, workflow ``pythonpublish.yml``, and environment ``pypi``. Releases uploaded before this configuration are not retroactively attested.
