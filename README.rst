@@ -24,6 +24,25 @@ To set up the repository for development, run:
 
 .. code-block:: bash
 
-   ./setup.sh
+   ./script/setup.sh
 
-The script will install `uv` if missing, use it to create and manage the Python environment, synchronize dependencies (including test and dev extras), and install pre-commit hooks.
+The script installs ``uv`` if needed, manages a project-local Python installation and virtual environment, synchronizes locked dependencies (including test and dev extras), and installs pre-commit hooks. The root-level ``setup.sh`` remains available as a compatibility entrypoint.
+
+Run the isolated CI checks locally with:
+
+.. code-block:: bash
+
+   ./script/check.sh
+
+This verifies the lockfile, linting, formatting, typing, tests, and an installed wheel including its CLI and ``py.typed`` marker.
+
+Maintenance commands:
+
+.. code-block:: bash
+
+   ./script/bump_dependencies.sh        # Update dependency bounds and uv.lock locally
+   ./script/bump_dependencies.sh --pr   # Validate and publish dependency updates
+   ./script/bump_version.sh             # Update dependencies and open a version PR
+   uv run --locked python script/check_install.py
+
+Dependency updates select stable releases compatible with the minimum supported Python. Review all resulting changes, especially major-version updates. The publication commands validate in an isolated environment before committing or pushing; they require an up-to-date checkout, Git, an authenticated GitHub CLI, and ``origin`` pointing to this GitHub repository. Version bumps must start from a clean, up-to-date ``master`` branch. Dependency publication can also update the existing open same-repository PR for the current branch; only ``pyproject.toml`` and ``uv.lock`` may have changes, and partially staged edits must be resolved first. Creating a PR does not publish a release or upload to PyPI.

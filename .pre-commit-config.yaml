@@ -1,20 +1,32 @@
 repos:
   - repo: local
     hooks:
+      - id: uv-lock
+        name: uv lock
+        entry: sh -c 'if [ ! -x .venv/bin/uv ]; then echo "Missing .venv. Run ./script/setup.sh first." >&2; exit 1; fi; .venv/bin/uv lock'
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
       - id: ruff-check
         name: ruff check
-        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./setup.sh (or uv sync --all-extras) first."; exit 1; fi; .venv/bin/python -m ruff check --fix'
+        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./script/setup.sh first." >&2; exit 1; fi; .venv/bin/python -m ruff check --fix pydeconz tests script'
         language: system
         types_or: [python, pyi]
         pass_filenames: false
       - id: ruff-format
         name: ruff format
-        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./setup.sh (or uv sync --all-extras) first."; exit 1; fi; .venv/bin/python -m ruff format'
+        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./script/setup.sh first." >&2; exit 1; fi; .venv/bin/python -m ruff format pydeconz tests script'
         language: system
         types_or: [python, pyi]
         pass_filenames: false
       - id: mypy
         name: mypy
-        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./setup.sh (or uv sync --all-extras) first."; exit 1; fi; .venv/bin/python -m mypy pydeconz'
+        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./script/setup.sh first." >&2; exit 1; fi; .venv/bin/python -m mypy pydeconz script/_maintenance.py script/check_install.py'
         language: system
         pass_filenames: false
+      - id: ty
+        name: ty (advisory)
+        entry: sh -c 'if [ ! -x .venv/bin/python ]; then echo "Missing .venv. Run ./script/setup.sh first." >&2; exit 1; fi; .venv/bin/python -m ty check pydeconz --exit-zero'
+        language: system
+        pass_filenames: false
+        verbose: true

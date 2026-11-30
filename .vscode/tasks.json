@@ -4,11 +4,8 @@
     {
       "label": "uv: sync environment",
       "type": "shell",
-      "command": "sh",
-      "args": [
-        "-c",
-        "command -v uv >/dev/null 2>&1 && uv sync --all-extras || { echo 'uv is required. Install from https://docs.astral.sh/uv/'; exit 1; }"
-      ],
+      "command": "bash",
+      "args": ["./script/setup.sh"],
       "runOptions": {
         "runOn": "folderOpen"
       },
@@ -28,7 +25,8 @@
         "ruff",
         "check",
         "pydeconz",
-        "tests"
+        "tests",
+        "script"
       ],
       "group": "test",
       "problemMatcher": []
@@ -43,7 +41,8 @@
         "format",
         "--check",
         "pydeconz",
-        "tests"
+        "tests",
+        "script"
       ],
       "group": "test",
       "problemMatcher": []
@@ -55,7 +54,9 @@
       "args": [
         "run",
         "mypy",
-        "pydeconz"
+        "pydeconz",
+        "script/_maintenance.py",
+        "script/check_install.py"
       ],
       "group": "test",
       "problemMatcher": []
@@ -77,7 +78,7 @@
       "command": "sh",
       "args": [
         "-c",
-        "uv run ruff check pydeconz tests && uv run ruff format --check pydeconz tests && uv run mypy pydeconz && uv run pytest"
+        "bash ./script/check.sh"
       ],
       "group": "test",
       "problemMatcher": []
