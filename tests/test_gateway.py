@@ -83,6 +83,26 @@ async def test_connection_configuration_preserves_mutable_attributes(deconz_sess
     )
 
 
+async def test_requests_use_updated_connection_settings(
+    deconz_session, mock_aioresponse
+):
+    """Use updated host, port, key and HTTP session for subsequent requests."""
+    original_session = deconz_session.session
+    deconz_session.host = "new-host"
+    deconz_session.port = 8080
+    deconz_session.api_key = "new-key"
+    mock_aioresponse.get(
+        "http://new-host:8080/api/new-key",
+        payload={"result": "success"},
+    )
+
+    async with aiohttp.ClientSession() as replacement_session:
+        deconz_session.session = replacement_session
+        with patch.object(original_session, "request", side_effect=AssertionError):
+            assert await deconz_session.request("get", "") == {"result": "success"}
+    deconz_session.session = original_session
+
+
 async def test_websocket_setup(deconz_session, mock_wsclient):
     """Test websocket methods work."""
     deconz_session.start(websocketport=443)

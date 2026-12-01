@@ -8,7 +8,13 @@ from typing import Any
 import aiohttp
 
 from .config import Config
-from .errors import BridgeBusy, RequestError, ResponseError, raise_error
+from .connectivity import Connectivity
+from .errors import (
+    BridgeBusy,
+    RequestError as RequestError,  # noqa: PLC0414
+    ResponseError as ResponseError,  # noqa: PLC0414
+    raise_error,
+)
 from .interfaces.alarm_systems import AlarmSystems
 from .interfaces.api_handlers import CallbackType, UnsubscribeType
 from .interfaces.events import EventHandler
@@ -35,7 +41,8 @@ class DeconzSession:
         connection_status: Callable[[bool], None] | None = None,
     ) -> None:
         """Session setup."""
-        self.connection_config = ConnectionConfiguration(session, host, port, api_key)
+        self._connection_config = ConnectionConfiguration(session, host, port, api_key)
+        self._connectivity = Connectivity(self.connection_config)
 
         self._sleep_tasks: dict[str, Task[None]] = {}
 
@@ -51,6 +58,11 @@ class DeconzSession:
         self.lights = LightResourceManager(self)
         self.scenes = Scenes(self)
         self.sensors = SensorResourceManager(self)
+
+    @property
+    def connection_config(self) -> ConnectionConfiguration:
+        """Return the mutable gateway connection settings."""
+        return self._connection_config
 
     @property
     def session(self) -> aiohttp.ClientSession:
@@ -232,24 +244,9 @@ class DeconzSession:
         json: dict[str, Any] | None = None,
     ) -> Any:
         """Make a request."""
-        LOGGER.debug("Sending %s request to %s:%s", method, self.host, self.port)
-
-        try:
-            async with self.session.request(method, url, json=json) as res:
-                if res.content_type != "application/json":
-                    raise ResponseError(f"Invalid content type: {res.content_type}")
-
-                response = await res.json()
-                LOGGER.debug("Received HTTP response with status %s", res.status)
-
-                _raise_on_error(response)
-
-                return response
-
-        except aiohttp.client_exceptions.ClientError as err:
-            raise RequestError(
-                f"Error requesting data from {self.host}: {type(err).__name__}"
-            ) from None
+        response = await self._connectivity.request(method, url, json)
+        _raise_on_error(response)
+        return response
 
     async def session_handler(self, signal: Signal) -> None:
         """Signalling from websocket.
