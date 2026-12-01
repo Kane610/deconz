@@ -6,6 +6,53 @@ This implementation should cover most devices supported by deCONZ, if that is no
 
 Only host address and API key are necessary for normal operations.
 
+Usage and lifecycle
+-------------------
+
+Provide an existing ``aiohttp.ClientSession`` and load the gateway state before
+starting the WebSocket:
+
+.. code-block:: python
+
+   import asyncio
+
+   import aiohttp
+   from pydeconz import DeconzSession
+
+
+   async def main() -> None:
+       async with aiohttp.ClientSession() as session:
+           gateway = DeconzSession(session, "gateway.local", 80, "api-key")
+           try:
+               await gateway.refresh_state()
+               gateway.start()
+               await asyncio.Event().wait()
+           finally:
+               gateway.close()
+
+
+   asyncio.run(main())
+
+``DeconzSession`` borrows the HTTP session; the caller is responsible for
+closing it. ``start()`` and ``close()`` are synchronous: ``start()`` schedules
+the WebSocket connection, and ``close()`` requests it to stop without waiting
+for shutdown. The WebSocket port is taken from the gateway configuration loaded
+by ``refresh_state()``, or can be supplied to ``start(websocketport=...)``.
+
+Resource handlers such as ``gateway.lights.lights`` retain existing resource
+objects when their state is updated. Resource callbacks can be registered with
+``register_callback()`` and removed with ``remove_callback()``, or registered
+with ``subscribe()``, which returns an unsubscribe function. Updates merge
+partial data into the mutable ``raw`` mapping and set ``changed_keys`` to the
+keys included in the update; those keys do not necessarily have new values.
+Handler subscriptions receive an event type and resource ID.
+
+The cache is not currently reconciled after a WebSocket reconnect, and a
+refresh does not remove resources absent from the response. A connection
+status notification therefore does not guarantee that the cache is current.
+The library uses HTTP and includes request URLs and payloads in debug logs;
+protect API keys and review logs before sharing them.
+
 **Acknowledgements**
  * Mattias Flodins custom deCONZ component was a great source of inspiration.
  * Maija Vilkina and her blog `Snillevilla`_ has been a huge help in getting deCONZ up and running.
