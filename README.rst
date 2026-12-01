@@ -52,7 +52,9 @@ objects when their state is updated. Resource callbacks can be registered with
 with ``subscribe()``, which returns an unsubscribe function. Updates merge
 partial data into the mutable ``raw`` mapping and set ``changed_keys`` to the
 keys included in the update; those keys do not necessarily have new values.
-Handler subscriptions receive an event type and resource ID.
+Handler subscriptions receive an event type and resource ID. They can filter
+by event type and by one or more resource IDs, and their unsubscribe functions
+may be called more than once.
 
 The cache is not currently reconciled after a WebSocket reconnect, and a
 refresh does not remove resources absent from the response. A connection

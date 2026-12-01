@@ -3,7 +3,7 @@
 pytest --cov-report term-missing --cov=pydeconz.api tests/test_api.py
 """
 
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -179,6 +179,67 @@ async def test_resource_identity_and_callbacks_across_updates(
     assert raw["state"] == {"on": True, "bri": 30, "reachable": True}
     assert light.changed_keys == {"type", "state", "bri"}
     assert notifications == []
+
+
+async def test_grouped_subscription_filters_multiple_ids(
+    deconz_refresh_state, mock_websocket_event
+):
+    """Deliver only matching resource events and safely unsubscribe twice."""
+    session = await deconz_refresh_state(
+        lights={
+            "1": {"type": "On/Off light"},
+            "2": {"type": "On/Off light"},
+            "3": {"type": "On/Off light"},
+        }
+    )
+    callback = Mock()
+    unsubscribe = session.lights.subscribe(
+        callback, event_filter=EventType.CHANGED, id_filter=("1", "3")
+    )
+
+    for light_id in ("1", "2", "3"):
+        await mock_websocket_event(
+            resource=ResourceGroup.LIGHT,
+            id=light_id,
+            unique_id=light_id,
+            data={"state": {"on": True}},
+        )
+
+    assert callback.call_args_list == [
+        call(EventType.CHANGED, "1"),
+        call(EventType.CHANGED, "3"),
+    ]
+    unsubscribe()
+    unsubscribe()
+    await mock_websocket_event(
+        resource=ResourceGroup.LIGHT,
+        id="1",
+        unique_id="1",
+        data={"state": {"on": False}},
+    )
+    assert callback.call_count == 2
+
+
+async def test_unsubscribe_does_not_remove_duplicate_subscription(
+    deconz_refresh_state, mock_websocket_event
+):
+    """Unsubscribing twice must not remove another identical subscription."""
+    session = await deconz_refresh_state(lights={"1": {"type": "On/Off light"}})
+    callback = Mock()
+    unsubscribe_first = session.lights.subscribe(callback)
+    unsubscribe_second = session.lights.subscribe(callback)
+
+    unsubscribe_first()
+    unsubscribe_first()
+    await mock_websocket_event(
+        resource=ResourceGroup.LIGHT,
+        id="1",
+        unique_id="1",
+        data={"state": {"on": True}},
+    )
+
+    callback.assert_called_once_with(EventType.CHANGED, "1")
+    unsubscribe_second()
 
 
 async def test_unsupported_resource_type(deconz_refresh_state):

@@ -26,7 +26,68 @@ UnsubscribeType = Callable[[], None]
 ID_FILTER_ALL = "*"
 
 
-class APIHandler(Generic[DataResource]):  # noqa: UP046
+class SubscriptionHandler:
+    """Manage resource subscriptions and notifications."""
+
+    def __init__(self) -> None:
+        """Initialize subscriptions."""
+        self._subscribers: dict[str, list[SubscriptionType]] = {ID_FILTER_ALL: []}
+
+    def signal_subscribers(self, event: EventType, id: str) -> None:
+        """Notify subscribers of a resource event."""
+        subscribers: list[SubscriptionType] = (
+            self._subscribers.get(id, []) + self._subscribers[ID_FILTER_ALL]
+        )
+        for callback, event_filter in subscribers:
+            if event_filter is not None and event not in event_filter:
+                continue
+            callback(event, id)
+
+    def subscribe(
+        self,
+        callback: CallbackType,
+        event_filter: tuple[EventType, ...] | EventType | None = None,
+        id_filter: tuple[str, ...] | str | None = None,
+    ) -> UnsubscribeType:
+        """Subscribe to events.
+
+        "callback" - callback function to call when on event.
+        Return function to unsubscribe.
+        """
+        if isinstance(event_filter, EventType):
+            event_filter = (event_filter,)
+
+        _id_filter: tuple[str, ...]
+        if id_filter is None:
+            _id_filter = (ID_FILTER_ALL,)
+        elif isinstance(id_filter, str):
+            _id_filter = (id_filter,)
+        else:
+            _id_filter = id_filter
+
+        subscription = (callback, event_filter)
+        for id in _id_filter:
+            if id not in self._subscribers:
+                self._subscribers[id] = []
+            self._subscribers[id].append(subscription)
+
+        subscribed = True
+
+        def unsubscribe() -> None:
+            nonlocal subscribed
+            if not subscribed:
+                return
+            subscribed = False
+            for id in _id_filter:
+                if id not in self._subscribers:
+                    continue
+                if subscription in self._subscribers[id]:
+                    self._subscribers[id].remove(subscription)
+
+        return unsubscribe
+
+
+class APIHandler(SubscriptionHandler, Generic[DataResource]):  # noqa: UP046
     """Base class for a map of API Items."""
 
     resource_group: ResourceGroup
@@ -36,9 +97,9 @@ class APIHandler(Generic[DataResource]):  # noqa: UP046
 
     def __init__(self, gateway: DeconzSession, grouped: bool = False) -> None:
         """Initialize API handler."""
+        super().__init__()
         self.gateway = gateway
         self._items: dict[str, DataResource] = {}
-        self._subscribers: dict[str, list[SubscriptionType]] = {ID_FILTER_ALL: []}
 
         self.path = f"/{self.resource_group}"
 
@@ -86,47 +147,7 @@ class APIHandler(Generic[DataResource]):  # noqa: UP046
             self._items[id] = self.item_cls(id, raw)
             event = EventType.ADDED
 
-        subscribers: list[SubscriptionType] = (
-            self._subscribers.get(id, []) + self._subscribers[ID_FILTER_ALL]
-        )
-        for callback, event_filter in subscribers:
-            if event_filter is not None and event not in event_filter:
-                continue
-            callback(event, id)
-
-    def subscribe(
-        self,
-        callback: CallbackType,
-        event_filter: tuple[EventType, ...] | EventType | None = None,
-        id_filter: tuple[str] | str | None = None,
-    ) -> UnsubscribeType:
-        """Subscribe to events.
-
-        "callback" - callback function to call when on event.
-        Return function to unsubscribe.
-        """
-        if isinstance(event_filter, EventType):
-            event_filter = (event_filter,)
-
-        _id_filter: tuple[str]
-        if id_filter is None:
-            _id_filter = (ID_FILTER_ALL,)
-        elif isinstance(id_filter, str):
-            _id_filter = (id_filter,)
-
-        subscription = (callback, event_filter)
-        for id in _id_filter:
-            if id not in self._subscribers:
-                self._subscribers[id] = []
-            self._subscribers[id].append(subscription)
-
-        def unsubscribe() -> None:
-            for id in _id_filter:
-                if id not in self._subscribers:
-                    continue
-                self._subscribers[id].remove(subscription)
-
-        return unsubscribe
+        self.signal_subscribers(event, id)
 
     def items(self) -> ItemsView[str, DataResource]:
         """Return dictionary of IDs and API items."""
@@ -214,7 +235,7 @@ class GroupedAPIHandler(Generic[DataResource]):  # noqa: UP046
         self,
         callback: CallbackType,
         event_filter: tuple[EventType, ...] | EventType | None = None,
-        id_filter: tuple[str] | str | None = None,
+        id_filter: tuple[str, ...] | str | None = None,
     ) -> UnsubscribeType:
         """Subscribe to state changes for all grouped handler resources."""
         subscribers = [
