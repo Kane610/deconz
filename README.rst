@@ -34,7 +34,10 @@ starting the WebSocket:
    asyncio.run(main())
 
 ``DeconzSession`` borrows the HTTP session; the caller is responsible for
-closing it. ``start()`` and ``close()`` are synchronous: ``start()`` schedules
+closing it. ``gateway.connection_config`` contains the connection settings;
+``gateway.config`` contains the gateway's reported configuration. Existing
+``session``, ``host``, ``port`` and ``api_key`` attributes remain mutable.
+``start()`` and ``close()`` are synchronous: ``start()`` schedules
 the WebSocket connection, and ``close()`` cancels the connection and pending
 retries without waiting for shutdown. Use ``await gateway.async_close()`` to
 wait for connection and callback tasks to finish before closing the HTTP

@@ -55,6 +55,34 @@ async def test_websocket_not_setup(deconz_session, mock_wsclient):
     mock_wsclient.assert_not_called()
 
 
+async def test_connection_configuration_preserves_mutable_attributes(deconz_session):
+    """Keep legacy attributes and connection settings in sync."""
+    config = deconz_session.connection_config
+    assert config.session is deconz_session.session
+    assert (config.host, config.port, config.api_key) == ("host", 80, "apikey")
+    assert "apikey" not in repr(config)
+
+    original_session = deconz_session.session
+    replacement_session = Mock(spec=aiohttp.ClientSession)
+    deconz_session.session = replacement_session
+    assert config.session is replacement_session
+    deconz_session.session = original_session
+
+    deconz_session.host = "new-host"
+    deconz_session.port = 8080
+    deconz_session.api_key = "new-key"
+    assert (config.host, config.port, config.api_key) == ("new-host", 8080, "new-key")
+
+    config.host = "another-host"
+    config.port = 8081
+    config.api_key = "another-key"
+    assert (deconz_session.host, deconz_session.port, deconz_session.api_key) == (
+        "another-host",
+        8081,
+        "another-key",
+    )
+
+
 async def test_websocket_setup(deconz_session, mock_wsclient):
     """Test websocket methods work."""
     deconz_session.start(websocketport=443)

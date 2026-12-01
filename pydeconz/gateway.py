@@ -17,6 +17,7 @@ from .interfaces.lights import LightResourceManager
 from .interfaces.scenes import Scenes
 from .interfaces.sensors import SensorResourceManager
 from .models import ResourceGroup
+from .models.configuration import ConnectionConfiguration
 from .websocket import Signal, State, WSClient
 
 LOGGER = logging.getLogger(__name__)
@@ -34,10 +35,7 @@ class DeconzSession:
         connection_status: Callable[[bool], None] | None = None,
     ) -> None:
         """Session setup."""
-        self.session = session
-        self.host = host
-        self.port = port
-        self.api_key = api_key
+        self.connection_config = ConnectionConfiguration(session, host, port, api_key)
 
         self._sleep_tasks: dict[str, Task[None]] = {}
 
@@ -53,6 +51,46 @@ class DeconzSession:
         self.lights = LightResourceManager(self)
         self.scenes = Scenes(self)
         self.sensors = SensorResourceManager(self)
+
+    @property
+    def session(self) -> aiohttp.ClientSession:
+        """Return the caller-owned HTTP session."""
+        return self.connection_config.session
+
+    @session.setter
+    def session(self, value: aiohttp.ClientSession) -> None:
+        """Replace the caller-owned HTTP session."""
+        self.connection_config.session = value
+
+    @property
+    def host(self) -> str:
+        """Return the gateway host."""
+        return self.connection_config.host
+
+    @host.setter
+    def host(self, value: str) -> None:
+        """Update the gateway host."""
+        self.connection_config.host = value
+
+    @property
+    def port(self) -> int:
+        """Return the gateway HTTP port."""
+        return self.connection_config.port
+
+    @port.setter
+    def port(self, value: int) -> None:
+        """Update the gateway HTTP port."""
+        self.connection_config.port = value
+
+    @property
+    def api_key(self) -> str | None:
+        """Return the gateway API key."""
+        return self.connection_config.api_key
+
+    @api_key.setter
+    def api_key(self, value: str | None) -> None:
+        """Update the gateway API key."""
+        self.connection_config.api_key = value
 
     async def get_api_key(
         self,
