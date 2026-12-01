@@ -49,7 +49,10 @@ loaded by ``refresh_state()``, or can be supplied to
 Resource handlers such as ``gateway.lights.lights`` retain existing resource
 objects when their state is updated. Resource callbacks can be registered with
 ``register_callback()`` and removed with ``remove_callback()``, or registered
-with ``subscribe()``, which returns an unsubscribe function. Updates merge
+with ``subscribe()``, which returns an unsubscribe function. Resource and
+event unsubscribe functions may be called more than once. Event delivery uses
+the subscriptions present when dispatch starts, so changes during a callback
+apply to the next event. Updates merge
 partial data into the mutable ``raw`` mapping and set ``changed_keys`` to the
 keys included in the update; those keys do not necessarily have new values.
 Handler subscriptions receive an event type and resource ID. They can filter

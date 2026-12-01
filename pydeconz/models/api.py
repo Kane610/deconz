@@ -50,9 +50,14 @@ class APIItem:
         Return function to unsubscribe.
         """
         self._subscribers.append(callback)
+        subscribed = True
 
         def unsubscribe() -> None:
             """Unsubscribe callback."""
+            nonlocal subscribed
+            if not subscribed:
+                return
+            subscribed = False
             self._subscribers.remove(callback)
 
         return unsubscribe

@@ -49,8 +49,13 @@ class EventHandler:
 
         subscription = (callback, event_filter, resource_filter)
         self._subscribers.append(subscription)
+        subscribed = True
 
         def unsubscribe() -> None:
+            nonlocal subscribed
+            if not subscribed:
+                return
+            subscribed = False
             self._subscribers.remove(subscription)
 
         return unsubscribe
@@ -59,7 +64,7 @@ class EventHandler:
         """Receive event from websocket and pass it along to subscribers."""
         event = Event.from_dict(raw)
 
-        for callback, event_filter, resource_filter in self._subscribers:
+        for callback, event_filter, resource_filter in tuple(self._subscribers):
             if event_filter is not None and event.type not in event_filter:
                 continue
 

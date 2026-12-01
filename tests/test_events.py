@@ -53,6 +53,37 @@ async def test_event_handler(event_filter, resource_filter, expected):
     assert len(event_handler._subscribers) == 0
 
 
+async def test_subscriber_can_unsubscribe_during_dispatch():
+    """Unsubscribing during dispatch must not skip the following subscriber."""
+    event_handler = EventHandler(gateway=Mock())
+    second = Mock()
+
+    def first(event):
+        unsubscribe()
+
+    unsubscribe = event_handler.subscribe(first)
+    event_handler.subscribe(second)
+    event_handler.handler(RAW_EVENT)
+    event_handler.handler(RAW_EVENT)
+
+    assert second.call_count == 2
+
+
+async def test_event_unsubscribe_preserves_identical_subscription():
+    """Repeatedly unsubscribing must not remove a separate subscription."""
+    event_handler = EventHandler(gateway=Mock())
+    callback = Mock()
+    unsubscribe_first = event_handler.subscribe(callback)
+    unsubscribe_second = event_handler.subscribe(callback)
+
+    unsubscribe_first()
+    unsubscribe_first()
+    event_handler.handler(RAW_EVENT)
+
+    callback.assert_called_once()
+    unsubscribe_second()
+
+
 EVENT_ADDED_DATA = [
     (ResourceGroup.ALARM, EventType.ADDED, "alarmsystem"),
     (ResourceGroup.GROUP, EventType.ADDED, "group"),

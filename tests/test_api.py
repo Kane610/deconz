@@ -242,6 +242,29 @@ async def test_unsubscribe_does_not_remove_duplicate_subscription(
     unsubscribe_second()
 
 
+async def test_resource_unsubscribe_preserves_identical_subscription(
+    deconz_refresh_state, mock_websocket_event
+):
+    """Repeatedly unsubscribing a resource must not remove another subscription."""
+    session = await deconz_refresh_state(lights={"1": {"type": "On/Off light"}})
+    callback = Mock()
+    light = session.lights["1"]
+    unsubscribe_first = light.subscribe(callback)
+    unsubscribe_second = light.subscribe(callback)
+
+    unsubscribe_first()
+    unsubscribe_first()
+    await mock_websocket_event(
+        resource=ResourceGroup.LIGHT,
+        id="1",
+        unique_id="1",
+        data={"state": {"on": True}},
+    )
+
+    callback.assert_called_once()
+    unsubscribe_second()
+
+
 async def test_unsupported_resource_type(deconz_refresh_state):
     """Verify that creation of APIItems works as expected."""
     session = await deconz_refresh_state(
