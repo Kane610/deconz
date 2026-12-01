@@ -5,6 +5,7 @@ pytest --cov-report term-missing --cov=pydeconz.utils tests/test_utils.py
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
@@ -124,7 +125,42 @@ async def test_request_fails_client_error() -> None:
     with pytest.raises(errors.RequestError) as e_info:
         await utils.request(session, "url")
 
-    assert str(e_info.value) == "Error requesting data from url: "
+    assert str(e_info.value) == "Error requesting data: ClientError"
+
+
+async def test_request_does_not_expose_credentials(caplog) -> None:
+    """Keep utility request details and responses out of logs and errors."""
+    caplog.set_level(logging.DEBUG)
+    response = Mock()
+    response.content_type = "application/json"
+    response.json = AsyncMock(return_value={"whitelist": {"response-secret": {}}})
+    session = AsyncMock(return_value=response)
+
+    await utils.request(
+        session,
+        "http://host/api/url-secret/config",
+        json={"key": "request-secret"},
+    )
+    assert "url-secret" not in caplog.text
+    assert "request-secret" not in caplog.text
+    assert "response-secret" not in caplog.text
+
+    session.side_effect = aiohttp.ClientError("http://host/api/url-secret")
+    with pytest.raises(errors.RequestError) as error:
+        await utils.request(session, "http://host/api/url-secret")
+    assert "url-secret" not in str(error.value)
+
+
+async def test_delete_api_key_does_not_log_response(caplog) -> None:
+    """Do not log a deletion response that can contain an API key."""
+    caplog.set_level(logging.INFO)
+    with patch(
+        "pydeconz.utils.request",
+        new=AsyncMock(return_value=[{"success": {"/whitelist/secret": "deleted"}}]),
+    ):
+        await utils.delete_api_key(Mock(), IP, PORT, API_KEY)
+
+    assert "secret" not in caplog.text
 
 
 async def test_request_fails_invalid_content() -> None:
