@@ -265,6 +265,36 @@ async def test_resource_unsubscribe_preserves_identical_subscription(
     unsubscribe_second()
 
 
+async def test_resource_unsubscribe_removes_the_correct_registration(
+    deconz_refresh_state, mock_websocket_event
+):
+    """Unsubscribing a later duplicate must preserve earlier callback ordering."""
+    session = await deconz_refresh_state(lights={"1": {"type": "On/Off light"}})
+    light = session.lights["1"]
+    calls = []
+
+    def repeated():
+        calls.append("repeated")
+
+    def middle():
+        calls.append("middle")
+
+    unsubscribe_first = light.subscribe(repeated)
+    light.subscribe(middle)
+    unsubscribe_last = light.subscribe(repeated)
+    unsubscribe_last()
+
+    await mock_websocket_event(
+        resource=ResourceGroup.LIGHT,
+        id="1",
+        unique_id="1",
+        data={"state": {"on": True}},
+    )
+
+    assert calls == ["repeated", "middle"]
+    unsubscribe_first()
+
+
 async def test_unsupported_resource_type(deconz_refresh_state):
     """Verify that creation of APIItems works as expected."""
     session = await deconz_refresh_state(

@@ -49,7 +49,11 @@ class APIItem:
 
         Return function to unsubscribe.
         """
-        self._subscribers.append(callback)
+
+        def notify() -> None:
+            callback()
+
+        self._subscribers.append(notify)
         subscribed = True
 
         def unsubscribe() -> None:
@@ -58,14 +62,14 @@ class APIItem:
             if not subscribed:
                 return
             subscribed = False
-            self._subscribers.remove(callback)
+            self._subscribers.remove(notify)
 
         return unsubscribe
 
     def update(self, raw: dict[str, dict[str, Any]]) -> None:
         """Update input attr in self.
 
-        Store a set of keys with changed values.
+        Store the keys present in the update, even if their values are unchanged.
         """
         changed_keys = set()
 
