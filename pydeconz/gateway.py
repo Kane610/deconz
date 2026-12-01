@@ -13,7 +13,8 @@ from .errors import (
     BridgeBusy,
     RequestError as RequestError,  # noqa: PLC0414
     ResponseError as ResponseError,  # noqa: PLC0414
-    raise_error,
+    _raise_on_error,
+    raise_error as raise_error,  # noqa: PLC0414
 )
 from .interfaces.alarm_systems import AlarmSystems
 from .interfaces.api_handlers import CallbackType, UnsubscribeType
@@ -274,12 +275,3 @@ class DeconzSession:
 
         elif signal == Signal.CONNECTION_STATE and self.connection_status_callback:
             self.connection_status_callback(self.websocket.state == State.RUNNING)
-
-
-def _raise_on_error(data: list[dict[str, Any]] | dict[str, Any]) -> None:
-    """Check response for error message."""
-    if isinstance(data, list) and data:
-        data = data[0]
-
-    if isinstance(data, dict) and "error" in data:
-        raise_error(data["error"])

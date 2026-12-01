@@ -6,7 +6,12 @@ from typing import Any, Final, TypedDict
 
 import aiohttp
 
-from .errors import RequestError, ResponseError, raise_error
+from .errors import (
+    RequestError,
+    ResponseError,
+    _raise_on_error,
+    raise_error as raise_error,  # noqa: PLC0414
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -106,15 +111,6 @@ async def request(
 
     except aiohttp.client_exceptions.ClientError as err:
         raise RequestError(f"Error requesting data: {type(err).__name__}") from None
-
-
-def _raise_on_error(data: list[dict[str, Any]] | dict[str, Any]) -> None:
-    """Check response for error message."""
-    if isinstance(data, list) and data:
-        data = data[0]
-
-    if isinstance(data, dict) and "error" in data:
-        raise_error(data["error"])
 
 
 def normalize_bridge_id(bridge_id: str) -> str:

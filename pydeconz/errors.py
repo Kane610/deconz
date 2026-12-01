@@ -77,3 +77,12 @@ def raise_error(error: dict[str, Any]) -> None:
                 )
             )
         raise pydeconzException(error)
+
+
+def _raise_on_error(data: list[dict[str, Any]] | dict[str, Any]) -> None:
+    """Check a deCONZ response for an error message."""
+    if isinstance(data, list) and data:
+        data = data[0]
+
+    if isinstance(data, dict) and "error" in data:
+        raise_error(data["error"])
