@@ -66,12 +66,12 @@ class APIItem:
 
         return unsubscribe
 
-    def update(self, raw: dict[str, dict[str, Any]]) -> None:
+    def update(self, raw: dict[str, Any]) -> None:
         """Update input attr in self.
 
         Store the keys present in the update, even if their values are unchanged.
         """
-        changed_keys = set()
+        changed_keys: set[str] = set()
 
         for k, v in raw.items():
             changed_keys.add(k)
