@@ -62,7 +62,11 @@ class EventHandler:
 
     def handler(self, raw: dict[str, Any]) -> None:
         """Receive event from websocket and pass it along to subscribers."""
-        event = Event.from_dict(raw)
+        try:
+            event = Event.from_dict(raw)
+        except ValueError:
+            LOGGER.warning("Ignoring unsupported deCONZ event resource or type")
+            return
 
         for callback, event_filter, resource_filter in tuple(self._subscribers):
             if event_filter is not None and event.type not in event_filter:

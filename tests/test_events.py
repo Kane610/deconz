@@ -3,6 +3,7 @@
 pytest --cov-report term-missing --cov=pydeconz.interfaces.events tests/test_events.py
 """
 
+import logging
 from unittest.mock import Mock
 
 import pytest
@@ -82,6 +83,28 @@ async def test_event_unsubscribe_preserves_identical_subscription():
 
     callback.assert_called_once()
     unsubscribe_second()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"id": "1", "r": "future-resource", "e": "changed"},
+        {"id": "1", "r": "lights", "e": "future-event"},
+    ],
+)
+async def test_unknown_events_do_not_block_later_events(raw, caplog):
+    """Log unknown event types and continue processing supported events."""
+    event_handler = EventHandler(gateway=Mock())
+    callback = Mock()
+    event_handler.subscribe(callback)
+    caplog.set_level(logging.WARNING)
+
+    event_handler.handler(raw)
+    callback.assert_not_called()
+    event_handler.handler(RAW_EVENT)
+
+    callback.assert_called_once()
+    assert "unsupported deCONZ event" in caplog.text
 
 
 EVENT_ADDED_DATA = [
