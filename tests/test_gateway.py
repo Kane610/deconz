@@ -63,6 +63,37 @@ async def test_websocket_setup(deconz_session, mock_wsclient):
     deconz_session.websocket.stop.assert_called()
 
 
+async def test_borrowed_session_and_host_change(
+    deconz_session, mock_wsclient, mock_aioresponse
+):
+    """Keep the caller's HTTP session open when restarting with a new host."""
+    first_websocket, second_websocket = Mock(), Mock()
+    mock_wsclient.side_effect = [first_websocket, second_websocket]
+
+    assert deconz_session.start(websocketport=443) is None
+    assert deconz_session.close() is None
+    first_websocket.stop.assert_called_once()
+    assert not deconz_session.session.closed
+
+    deconz_session.host = "new-host"
+    assert deconz_session.start(websocketport=443) is None
+    assert mock_wsclient.call_args.args[:3] == (
+        deconz_session.session,
+        "new-host",
+        443,
+    )
+    second_websocket.start.assert_called_once()
+
+    mock_aioresponse.get(
+        "http://new-host:80/api/apikey",
+        payload={"result": "success"},
+    )
+    assert await deconz_session.request("get", "") == {"result": "success"}
+    deconz_session.close()
+    second_websocket.stop.assert_called_once()
+    assert not deconz_session.session.closed
+
+
 async def test_websocket_config_provided_websocket_port(
     deconz_refresh_state, mock_wsclient
 ):
@@ -224,6 +255,17 @@ async def test_request(mock_aioresponse, deconz_session):
         await deconz_session.request("get", "/unknown")
 
     await deconz_session.session.close()
+
+
+async def test_command_returns_gateway_response(mock_aioresponse, deconz_session):
+    """Preserve the response returned by a successful resource command."""
+    response = [{"success": {"/lights/1/state/on": True}}]
+    mock_aioresponse.put(
+        "http://host:80/api/apikey/lights/1/state",
+        payload=response,
+    )
+
+    assert await deconz_session.lights.lights.set_state("1", on=True) == response
 
 
 async def test_session_handler_on_uninitialized_websocket(deconz_session):

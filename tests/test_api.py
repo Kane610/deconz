@@ -9,6 +9,7 @@ import pytest
 
 from pydeconz.interfaces.api_handlers import ID_FILTER_ALL
 from pydeconz.interfaces.events import EventType
+from pydeconz.models import ResourceGroup
 
 
 async def test_api_items(mock_aioresponse, deconz_refresh_state):
@@ -117,6 +118,67 @@ async def test_api_items(mock_aioresponse, deconz_refresh_state):
     assert len(apiitems._subscribers["4"]) == 1
     del apiitems._subscribers["4"]
     unsub_apiitems_4()
+
+
+async def test_resource_identity_and_callbacks_across_updates(
+    deconz_refresh_state, mock_websocket_event
+):
+    """Keep resource references and callback behavior through partial updates."""
+    session = await deconz_refresh_state(
+        lights={
+            "1": {
+                "type": "On/Off light",
+                "state": {"on": True, "bri": 10, "reachable": True},
+            }
+        }
+    )
+    light = session.lights.lights["1"]
+    raw = light.raw
+    notifications = []
+
+    def registered_callback():
+        notifications.append(("registered", light.raw["state"]["bri"]))
+
+    def subscribed_callback():
+        notifications.append(("subscribed", light.raw["state"]["bri"]))
+
+    def handler_callback(event, resource_id):
+        notifications.append((event, resource_id))
+
+    light.register_callback(registered_callback)
+    unsubscribe_item = light.subscribe(subscribed_callback)
+    unsubscribe_handler = session.lights.subscribe(handler_callback)
+
+    await mock_websocket_event(
+        resource=ResourceGroup.LIGHT,
+        id="1",
+        unique_id="1",
+        data={"state": {"bri": 20}},
+    )
+
+    assert session.lights["1"] is session.lights.lights["1"] is light
+    assert light.raw is raw
+    assert raw["state"] == {"on": True, "bri": 20, "reachable": True}
+    assert light.changed_keys == {"state", "bri"}
+    assert notifications == [
+        ("registered", 20),
+        ("subscribed", 20),
+        (EventType.CHANGED, "1"),
+    ]
+
+    light.remove_callback(registered_callback)
+    unsubscribe_item()
+    unsubscribe_handler()
+    notifications.clear()
+    await deconz_refresh_state(
+        lights={"1": {"type": "On/Off light", "state": {"bri": 30}}}
+    )
+
+    assert session.lights["1"] is light
+    assert light.raw is raw
+    assert raw["state"] == {"on": True, "bri": 30, "reachable": True}
+    assert light.changed_keys == {"type", "state", "bri"}
+    assert notifications == []
 
 
 async def test_unsupported_resource_type(deconz_refresh_state):
