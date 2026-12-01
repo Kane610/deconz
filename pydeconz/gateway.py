@@ -1,6 +1,6 @@
 """Python library to connect deCONZ and Home Assistant to work together."""
 
-from asyncio import CancelledError, Task, create_task, current_task, sleep
+from asyncio import CancelledError, Task, create_task, current_task, gather, sleep
 from collections.abc import Callable
 import logging
 from typing import Any
@@ -52,6 +52,7 @@ class DeconzSession:
         self.events = EventHandler(self)
         self.websocket: WSClient | None = None
         self._websocket_started = False
+        self._closing_websockets: list[WSClient] = []
 
         self.alarm_systems = AlarmSystems(self)
         self.groups = GroupHandler(self)
@@ -135,6 +136,11 @@ class DeconzSession:
         """Connect websocket to deCONZ."""
         if self._websocket_started:
             return
+        self._closing_websockets = [
+            websocket
+            for websocket in self._closing_websockets
+            if not websocket.is_closed
+        ]
         if self.config.websocket_port is not None:
             websocketport = self.config.websocket_port
 
@@ -152,14 +158,20 @@ class DeconzSession:
         """Request the websocket to stop without closing the HTTP session."""
         if self.websocket:
             self.websocket.stop()
+            if self.websocket not in self._closing_websockets:
+                self._closing_websockets.append(self.websocket)
         self._websocket_started = False
 
     async def async_close(self) -> None:
         """Stop the websocket and wait for its tasks to finish."""
-        websocket = self.websocket
         self.close()
-        if websocket:
-            await websocket.wait_closed()
+        closing = tuple(self._closing_websockets)
+        await gather(*(websocket.wait_closed() for websocket in closing))
+        self._closing_websockets = [
+            websocket
+            for websocket in self._closing_websockets
+            if websocket not in closing
+        ]
 
     async def refresh_state(self) -> None:
         """Read deCONZ parameters."""

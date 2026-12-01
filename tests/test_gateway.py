@@ -3,14 +3,21 @@
 pytest --cov-report term-missing --cov=pydeconz.gateway tests/test_gateway.py
 """
 
-from asyncio import CancelledError, Event, create_task, gather
+from asyncio import CancelledError, Event, create_task, gather, shield, wait_for
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 import pytest
 
-from pydeconz import ERRORS, BridgeBusy, RequestError, ResponseError, pydeconzException
+from pydeconz import (
+    ERRORS,
+    BridgeBusy,
+    DeconzSession,
+    RequestError,
+    ResponseError,
+    pydeconzException,
+)
 from pydeconz.cli import cli, main
 from pydeconz.models import ResourceGroup
 from pydeconz.models.alarm_system import AlarmSystemArmState
@@ -166,6 +173,59 @@ async def test_async_close_waits_for_websocket(deconz_session, mock_wsclient):
     mock_wsclient.return_value.stop.assert_called_once()
     mock_wsclient.return_value.wait_closed.assert_awaited_once()
     assert not deconz_session.session.closed
+
+
+async def test_async_close_waits_for_websocket_from_previous_host():
+    """Wait for an old connection still shutting down after a host change."""
+    receiving_first, receiving_second = Event(), Event()
+    closing_first, closing_second = Event(), Event()
+    release_first = Event()
+
+    class Connection:
+        def __init__(self, receiving, closing, release=None):
+            self.receiving = receiving
+            self.closing = closing
+            self.release = release
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            self.closing.set()
+            if self.release:
+                await self.release.wait()
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            self.receiving.set()
+            await Event().wait()
+            raise StopAsyncIteration
+
+    session = Mock()
+    session.ws_connect.side_effect = [
+        Connection(receiving_first, closing_first, release_first),
+        Connection(receiving_second, closing_second),
+    ]
+    gateway = DeconzSession(session, "host", 80, "key")
+    gateway.start(websocketport=443)
+    await wait_for(receiving_first.wait(), timeout=1)
+    gateway.close()
+    await wait_for(closing_first.wait(), timeout=1)
+    gateway.host = "new-host"
+    gateway.start(websocketport=443)
+    await wait_for(receiving_second.wait(), timeout=1)
+
+    close_task = create_task(gateway.async_close())
+    try:
+        await wait_for(closing_second.wait(), timeout=1)
+        with pytest.raises(TimeoutError):
+            await wait_for(shield(close_task), timeout=0.05)
+    finally:
+        release_first.set()
+        await wait_for(close_task, timeout=1)
 
 
 async def test_websocket_config_provided_websocket_port(

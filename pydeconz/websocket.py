@@ -89,6 +89,13 @@ class WSClient:
         """State of websocket."""
         return self._state
 
+    @property
+    def is_closed(self) -> bool:
+        """Return whether a stopped connection has finished its tasks."""
+        return self._state == State.STOPPED and all(
+            task.done() for task in self._background_tasks
+        )
+
     def set_state(self, value: State) -> None:
         """Set state of websocket and store previous state."""
         self._previous_state = self._state
