@@ -1,6 +1,6 @@
 """Python library to connect deCONZ and Home Assistant to work together."""
 
-from asyncio import CancelledError, Task, create_task, sleep
+from asyncio import CancelledError, Task, create_task, current_task, sleep
 from collections.abc import Callable
 import logging
 from typing import Any
@@ -156,10 +156,16 @@ class DeconzSession:
 
             if (tries := tries + 1) < 3:
                 self._sleep_tasks[path] = sleep_task = create_task(sleep(2 ** (tries)))
+                task = current_task()
+                cancellation_count = task.cancelling() if task is not None else 0
 
                 try:
                     await sleep_task
                 except CancelledError:
+                    if self._sleep_tasks.get(path) is sleep_task:
+                        self._sleep_tasks.pop(path)
+                    if task is not None and task.cancelling() > cancellation_count:
+                        raise
                     return {}
 
                 return await self.request_with_retry(method, path, json, tries)

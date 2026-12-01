@@ -57,6 +57,11 @@ status notification therefore does not guarantee that the cache is current.
 The library uses HTTP, so API keys and payloads are sent without transport
 encryption. Review logs before sharing them.
 
+Cancelling a command during a bridge-busy retry propagates cancellation. A
+new command for the same path can supersede an earlier pending retry; the
+superseded call currently returns an empty dictionary rather than a gateway
+response.
+
 **Acknowledgements**
  * Mattias Flodins custom deCONZ component was a great source of inspiration.
  * Maija Vilkina and her blog `Snillevilla`_ has been a huge help in getting deCONZ up and running.

@@ -3,7 +3,7 @@
 pytest --cov-report term-missing --cov=pydeconz.gateway tests/test_gateway.py
 """
 
-from asyncio import CancelledError, gather
+from asyncio import CancelledError, Event, create_task, gather
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -706,3 +706,27 @@ async def test_reset_retry_with_a_second_request(gateway_sleep, deconz_refresh_s
     assert request_mock.call_count == 3
     assert not session._sleep_tasks
     assert collected_responses == [{}, {"response": "ok"}]
+
+
+async def test_cancelling_caller_during_retry_propagates(deconz_session):
+    """Caller cancellation is not a successful command result."""
+    sleeping = Event()
+
+    async def wait_for_retry(delay):
+        sleeping.set()
+        await Event().wait()
+
+    with (
+        patch.object(
+            deconz_session, "request", new_callable=AsyncMock, side_effect=BridgeBusy
+        ),
+        patch("pydeconz.gateway.sleep", side_effect=wait_for_retry),
+    ):
+        task = create_task(deconz_session.request_with_retry("put", "/lights/1/state"))
+        await sleeping.wait()
+        task.cancel()
+        with pytest.raises(CancelledError):
+            await task
+
+    assert task.cancelled()
+    assert not deconz_session._sleep_tasks
