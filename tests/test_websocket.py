@@ -85,6 +85,45 @@ async def test_stop_before_connection_task_starts():
     session.ws_connect.assert_not_called()
 
 
+async def test_wait_closed_waits_for_connection_cleanup():
+    """Wait until cancelled connection cleanup has completed."""
+    receiving = asyncio.Event()
+    closing = asyncio.Event()
+    release = asyncio.Event()
+
+    class Connection:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            closing.set()
+            await release.wait()
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            receiving.set()
+            await asyncio.Event().wait()
+            raise StopAsyncIteration
+
+    session = Mock()
+    session.ws_connect.return_value = Connection()
+    client = WSClient(session, "host", 80, AsyncMock())
+    client.start()
+    await asyncio.wait_for(receiving.wait(), timeout=1)
+    client.stop()
+    close_task = asyncio.create_task(client.wait_closed())
+    try:
+        await asyncio.wait_for(closing.wait(), timeout=1)
+        client.stop()
+        assert not close_task.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(close_task, timeout=1)
+
+
 async def test_reconnect_after_server_closes_socket(aiohttp_server):
     """An unexpected disconnect still triggers an immediate reconnect."""
     reconnected = asyncio.Event()

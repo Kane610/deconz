@@ -1,6 +1,13 @@
 """Python library to connect deCONZ and Home Assistant to work together."""
 
-from asyncio import Task, TimerHandle, create_task, get_running_loop
+from asyncio import (
+    CancelledError,
+    Task,
+    TimerHandle,
+    create_task,
+    gather,
+    get_running_loop,
+)
 from collections import deque
 from collections.abc import Callable, Coroutine
 import enum
@@ -151,6 +158,8 @@ class WSClient:
 
     def stop(self) -> None:
         """Close websocket connection."""
+        if self._state == State.STOPPED:
+            return
         self.set_state(State.STOPPED)
         if self._retry_timer is not None:
             self._retry_timer.cancel()
@@ -158,6 +167,15 @@ class WSClient:
         for task in tuple(self._background_tasks):
             task.cancel()
         LOGGER.info("Shutting down connection to deCONZ (%s)", self.host)
+
+    async def wait_closed(self) -> None:
+        """Wait for the connection and callback tasks to finish."""
+        results = await gather(*tuple(self._background_tasks), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(
+                result, CancelledError
+            ):
+                raise result
 
     def retry(self) -> None:
         """Retry to connect to deCONZ.

@@ -3,7 +3,7 @@
 pytest --cov-report term-missing --cov=pydeconz.gateway tests/test_gateway.py
 """
 
-from asyncio import gather
+from asyncio import CancelledError, gather
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -11,7 +11,7 @@ import aiohttp
 import pytest
 
 from pydeconz import ERRORS, BridgeBusy, RequestError, ResponseError, pydeconzException
-from pydeconz.cli import cli
+from pydeconz.cli import cli, main
 from pydeconz.models import ResourceGroup
 from pydeconz.models.alarm_system import AlarmSystemArmState
 from pydeconz.models.event import EventType
@@ -106,6 +106,18 @@ async def test_repeated_start_keeps_existing_websocket(deconz_session, mock_wscl
     assert deconz_session.websocket is websocket
     websocket.start.assert_called_once()
     deconz_session.close()
+
+
+async def test_async_close_waits_for_websocket(deconz_session, mock_wsclient):
+    """Wait for WebSocket tasks without closing the borrowed HTTP session."""
+    mock_wsclient.return_value.wait_closed = AsyncMock()
+    deconz_session.start(websocketport=443)
+
+    await deconz_session.async_close()
+
+    mock_wsclient.return_value.stop.assert_called_once()
+    mock_wsclient.return_value.wait_closed.assert_awaited_once()
+    assert not deconz_session.session.closed
 
 
 async def test_websocket_config_provided_websocket_port(
@@ -341,6 +353,56 @@ def test_cli_does_not_log_api_key(caplog):
         cli()
 
     assert "cli-secret" not in caplog.text
+
+
+async def test_cli_waits_for_gateway_shutdown():
+    """Wait for gateway cleanup before closing the CLI's HTTP session."""
+    events = []
+    gateway = Mock()
+    gateway.refresh_state = AsyncMock()
+    gateway.async_close = AsyncMock(side_effect=lambda: events.append("gateway"))
+    session = Mock()
+    session.close = AsyncMock(side_effect=lambda: events.append("session"))
+
+    with (
+        patch("pydeconz.cli.aiohttp.ClientSession", return_value=session),
+        patch(
+            "pydeconz.cli.deconz_gateway", new_callable=AsyncMock, return_value=gateway
+        ),
+        patch(
+            "pydeconz.cli.asyncio.sleep",
+            new_callable=AsyncMock,
+            side_effect=CancelledError,
+        ),
+    ):
+        await main("host", 80, "key")
+
+    assert events == ["gateway", "session"]
+
+
+async def test_cli_closes_http_session_if_gateway_shutdown_fails():
+    """Close the CLI's HTTP session even when gateway cleanup raises."""
+    gateway = Mock()
+    gateway.refresh_state = AsyncMock()
+    gateway.async_close = AsyncMock(side_effect=RuntimeError("shutdown failed"))
+    session = Mock()
+    session.close = AsyncMock()
+
+    with (
+        patch("pydeconz.cli.aiohttp.ClientSession", return_value=session),
+        patch(
+            "pydeconz.cli.deconz_gateway", new_callable=AsyncMock, return_value=gateway
+        ),
+        patch(
+            "pydeconz.cli.asyncio.sleep",
+            new_callable=AsyncMock,
+            side_effect=CancelledError,
+        ),
+        pytest.raises(RuntimeError, match="shutdown failed"),
+    ):
+        await main("host", 80, "key")
+
+    session.close.assert_awaited_once()
 
 
 async def test_session_handler_on_uninitialized_websocket(deconz_session):

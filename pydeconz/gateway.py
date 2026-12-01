@@ -99,10 +99,17 @@ class DeconzSession:
         self._websocket_started = True
 
     def close(self) -> None:
-        """Close websession and websocket to deCONZ."""
+        """Request the websocket to stop without closing the HTTP session."""
         if self.websocket:
             self.websocket.stop()
         self._websocket_started = False
+
+    async def async_close(self) -> None:
+        """Stop the websocket and wait for its tasks to finish."""
+        websocket = self.websocket
+        self.close()
+        if websocket:
+            await websocket.wait_closed()
 
     async def refresh_state(self) -> None:
         """Read deCONZ parameters."""

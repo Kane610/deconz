@@ -28,7 +28,7 @@ starting the WebSocket:
                gateway.start()
                await asyncio.Event().wait()
            finally:
-               gateway.close()
+               await gateway.async_close()
 
 
    asyncio.run(main())
@@ -36,10 +36,12 @@ starting the WebSocket:
 ``DeconzSession`` borrows the HTTP session; the caller is responsible for
 closing it. ``start()`` and ``close()`` are synchronous: ``start()`` schedules
 the WebSocket connection, and ``close()`` cancels the connection and pending
-retries without waiting for shutdown. Calling ``start()`` again while it is
-already started does not create another connection. The WebSocket port is taken
-from the gateway configuration loaded by ``refresh_state()``, or can be
-supplied to ``start(websocketport=...)``.
+retries without waiting for shutdown. Use ``await gateway.async_close()`` to
+wait for connection and callback tasks to finish before closing the HTTP
+session. Calling ``start()`` again while it is already started does not create
+another connection. The WebSocket port is taken from the gateway configuration
+loaded by ``refresh_state()``, or can be supplied to
+``start(websocketport=...)``.
 
 Resource handlers such as ``gateway.lights.lights`` retain existing resource
 objects when their state is updated. Resource callbacks can be registered with

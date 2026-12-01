@@ -75,8 +75,10 @@ async def main(host: str, port: int, api_key: str) -> None:
         pass
 
     finally:
-        gateway.close()
-        await session.close()
+        try:
+            await gateway.async_close()
+        finally:
+            await session.close()
 
 
 def cli() -> None:
