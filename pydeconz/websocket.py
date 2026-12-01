@@ -73,8 +73,14 @@ class WSClient:
         """
         task = create_task(target)
         self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        task.add_done_callback(self._background_task_finished)
         return task
+
+    def _background_task_finished(self, task: Task[Any]) -> None:
+        """Report unexpected task errors and release the task reference."""
+        self._background_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            LOGGER.error("WebSocket background task failed", exc_info=error)
 
     @property
     def data(self) -> dict[str, Any]:

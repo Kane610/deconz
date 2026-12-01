@@ -1,12 +1,30 @@
 """Tests for WebSocket lifecycle behavior."""
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock, Mock
 
 import aiohttp
 from aiohttp import web
+import pytest
 
 from pydeconz.websocket import Signal, WSClient
+
+
+async def test_background_task_failure_is_logged(caplog):
+    """Report a failed event callback with its traceback."""
+    client = WSClient(Mock(), "host", 80, AsyncMock())
+
+    async def failing_callback():
+        raise ValueError("callback failed")
+
+    caplog.set_level(logging.ERROR)
+    task = client.create_background_task(failing_callback())
+    with pytest.raises(ValueError, match="callback failed"):
+        await task
+
+    assert "WebSocket background task failed" in caplog.text
+    assert "ValueError: callback failed" in caplog.text
 
 
 async def test_stop_closes_idle_websocket_and_start_is_idempotent(aiohttp_server):
