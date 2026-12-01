@@ -10,6 +10,23 @@ import pytest
 from pydeconz.interfaces.api_handlers import ID_FILTER_ALL
 from pydeconz.interfaces.events import EventType
 from pydeconz.models import ResourceGroup
+from pydeconz.models.api import APIItem
+
+
+@pytest.mark.parametrize("initial", [{}, {"state": None}, {"state": "unavailable"}])
+def test_resource_update_reports_keys_for_new_nested_data(initial):
+    """Report nested keys even when the previous section was not a dictionary."""
+    item = APIItem("1", initial)
+    original_raw = item.raw
+    callback = Mock()
+    item.register_callback(callback)
+
+    item.update({"state": {"on": True, "reachable": True}})
+
+    assert item.raw is original_raw
+    assert item.raw["state"] == {"on": True, "reachable": True}
+    assert item.changed_keys == {"state", "on", "reachable"}
+    callback.assert_called_once_with()
 
 
 async def test_api_items(mock_aioresponse, deconz_refresh_state):
@@ -134,6 +151,7 @@ async def test_resource_identity_and_callbacks_across_updates(
     )
     light = session.lights.lights["1"]
     raw = light.raw
+    state = raw["state"]
     notifications = []
 
     def registered_callback():
@@ -158,6 +176,7 @@ async def test_resource_identity_and_callbacks_across_updates(
 
     assert session.lights["1"] is session.lights.lights["1"] is light
     assert light.raw is raw
+    assert raw["state"] is state
     assert raw["state"] == {"on": True, "bri": 20, "reachable": True}
     assert light.changed_keys == {"state", "bri"}
     assert notifications == [
@@ -176,6 +195,7 @@ async def test_resource_identity_and_callbacks_across_updates(
 
     assert session.lights["1"] is light
     assert light.raw is raw
+    assert raw["state"] is state
     assert raw["state"] == {"on": True, "bri": 30, "reachable": True}
     assert light.changed_keys == {"type", "state", "bri"}
     assert notifications == []

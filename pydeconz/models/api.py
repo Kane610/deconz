@@ -76,12 +76,13 @@ class APIItem:
         for k, v in raw.items():
             changed_keys.add(k)
 
-            if isinstance(self.raw.get(k), dict) and isinstance(v, dict):
-                changed_keys.update(set(v.keys()))
-                self.raw[k].update(v)
+            if isinstance(v, dict):
+                changed_keys.update(v)
+                if isinstance(self.raw.get(k), dict):
+                    self.raw[k].update(v)
+                    continue
 
-            else:
-                self.raw[k] = v
+            self.raw[k] = v
 
         self.changed_keys = changed_keys
 

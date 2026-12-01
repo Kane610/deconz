@@ -54,9 +54,10 @@ event unsubscribe functions may be called more than once. Each
 subscription can be removed independently, even when the same callback was
 registered multiple times. Event delivery uses the subscriptions present
 when dispatch starts, so changes during a callback apply to the next event.
-Updates merge
-partial data into the mutable ``raw`` mapping and set ``changed_keys`` to the
-keys included in the update; those keys do not necessarily have new values.
+Updates merge partial data into the mutable ``raw`` mapping and set
+``changed_keys`` to the top-level keys and their immediate dictionary keys,
+even when a nested section is new; those keys do not necessarily have new
+values.
 Handler subscriptions receive an event type and resource ID. They can filter
 by event type and by one or more resource IDs, and their unsubscribe functions
 may be called more than once. Events with an unknown resource or event type are
