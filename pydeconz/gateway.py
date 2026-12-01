@@ -3,7 +3,6 @@
 from asyncio import CancelledError, Task, create_task, sleep
 from collections.abc import Callable
 import logging
-from pprint import pformat
 from typing import Any
 
 import aiohttp
@@ -141,7 +140,7 @@ class DeconzSession:
             return await self.request(method, path, json)
 
         except BridgeBusy:
-            LOGGER.debug("Bridge is busy, schedule retry %s %s", path, str(json))
+            LOGGER.debug("Bridge is busy, schedule retry for %s", path)
 
             if (tries := tries + 1) < 3:
                 self._sleep_tasks[path] = sleep_task = create_task(sleep(2 ** (tries)))
@@ -177,17 +176,15 @@ class DeconzSession:
         json: dict[str, Any] | None = None,
     ) -> Any:
         """Make a request."""
-        LOGGER.debug('Sending "%s" "%s" to "%s"', method, json, url)
+        LOGGER.debug("Sending %s request to %s:%s", method, self.host, self.port)
 
         try:
             async with self.session.request(method, url, json=json) as res:
                 if res.content_type != "application/json":
-                    raise ResponseError(
-                        f"Invalid content type: {res.content_type} ({res})"
-                    )
+                    raise ResponseError(f"Invalid content type: {res.content_type}")
 
                 response = await res.json()
-                LOGGER.debug("HTTP request response: %s", pformat(response))
+                LOGGER.debug("Received HTTP response with status %s", res.status)
 
                 _raise_on_error(response)
 
@@ -195,7 +192,7 @@ class DeconzSession:
 
         except aiohttp.client_exceptions.ClientError as err:
             raise RequestError(
-                f"Error requesting data from {self.host}: {err}"
+                f"Error requesting data from {self.host}: {type(err).__name__}"
             ) from None
 
     async def session_handler(self, signal: Signal) -> None:

@@ -4,12 +4,14 @@ pytest --cov-report term-missing --cov=pydeconz.gateway tests/test_gateway.py
 """
 
 from asyncio import gather
+import logging
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 import pytest
 
 from pydeconz import ERRORS, BridgeBusy, RequestError, ResponseError, pydeconzException
+from pydeconz.cli import cli
 from pydeconz.models import ResourceGroup
 from pydeconz.models.alarm_system import AlarmSystemArmState
 from pydeconz.models.event import EventType
@@ -266,6 +268,67 @@ async def test_command_returns_gateway_response(mock_aioresponse, deconz_session
     )
 
     assert await deconz_session.lights.lights.set_state("1", on=True) == response
+
+
+async def test_request_logs_do_not_include_credentials(
+    mock_aioresponse, deconz_session, caplog
+):
+    """Keep API keys and request and response data out of debug logs."""
+    caplog.set_level(logging.DEBUG)
+    mock_aioresponse.post(
+        "http://host:80/api",
+        payload=[{"success": {"username": "new-secret"}}],
+    )
+    mock_aioresponse.put(
+        "http://host:80/api/apikey/lights/1/state",
+        payload=[{"success": {"value": "response-secret"}}],
+    )
+
+    await deconz_session.get_api_key(api_key="requested-secret")
+    await deconz_session.request("put", "/lights/1/state", {"value": "request-secret"})
+
+    for secret in (
+        "apikey",
+        "new-secret",
+        "requested-secret",
+        "request-secret",
+        "response-secret",
+    ):
+        assert secret not in caplog.text
+
+
+async def test_request_errors_do_not_include_api_key(deconz_session, mock_aioresponse):
+    """Avoid leaking a key from transport errors and invalid content responses."""
+    with (
+        patch.object(
+            deconz_session.session,
+            "request",
+            side_effect=aiohttp.ClientError("http://host:80/api/apikey"),
+        ),
+        pytest.raises(RequestError) as error,
+    ):
+        await deconz_session.request("get", "")
+    assert "apikey" not in str(error.value)
+
+    mock_aioresponse.get(
+        "http://host:80/api/apikey",
+        content_type="text/plain",
+    )
+    with pytest.raises(ResponseError) as error:
+        await deconz_session.request("get", "")
+    assert "apikey" not in str(error.value)
+
+
+def test_cli_does_not_log_api_key(caplog):
+    """Keep the CLI's API key out of informational logs."""
+    caplog.set_level(logging.INFO)
+    with (
+        patch("sys.argv", ["pydeconz", "host", "cli-secret"]),
+        patch("pydeconz.cli.main", new_callable=AsyncMock),
+    ):
+        cli()
+
+    assert "cli-secret" not in caplog.text
 
 
 async def test_session_handler_on_uninitialized_websocket(deconz_session):

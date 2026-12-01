@@ -50,8 +50,8 @@ Handler subscriptions receive an event type and resource ID.
 The cache is not currently reconciled after a WebSocket reconnect, and a
 refresh does not remove resources absent from the response. A connection
 status notification therefore does not guarantee that the cache is current.
-The library uses HTTP and includes request URLs and payloads in debug logs;
-protect API keys and review logs before sharing them.
+The library uses HTTP, so API keys and payloads are sent without transport
+encryption. Review logs before sharing them.
 
 **Acknowledgements**
  * Mattias Flodins custom deCONZ component was a great source of inspiration.

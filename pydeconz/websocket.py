@@ -117,7 +117,7 @@ class WSClient:
                         self.create_background_task(
                             self.session_handler_callback(Signal.DATA)
                         )
-                        LOGGER.debug(msg.data)
+                        LOGGER.debug("Received websocket message from %s", self.host)
                         continue
 
                     if msg.type == aiohttp.WSMsgType.CLOSED:

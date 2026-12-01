@@ -93,7 +93,7 @@ def cli() -> None:
         loglevel = logging.DEBUG
     logging.basicConfig(format="%(message)s", level=loglevel)
 
-    LOGGER.info("%s, %s, %s", args.host, args.port, args.api_key)
+    LOGGER.info("%s, %s", args.host, args.port)
 
     try:
         asyncio.run(
