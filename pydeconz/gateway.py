@@ -46,6 +46,7 @@ class DeconzSession:
         self.config = Config({}, self.request)
         self.events = EventHandler(self)
         self.websocket: WSClient | None = None
+        self._websocket_started = False
 
         self.alarm_systems = AlarmSystems(self)
         self.groups = GroupHandler(self)
@@ -82,6 +83,8 @@ class DeconzSession:
 
     def start(self, websocketport: int | None = None) -> None:
         """Connect websocket to deCONZ."""
+        if self._websocket_started:
+            return
         if self.config.websocket_port is not None:
             websocketport = self.config.websocket_port
 
@@ -93,11 +96,13 @@ class DeconzSession:
             self.session, self.host, websocketport, self.session_handler
         )
         self.websocket.start()
+        self._websocket_started = True
 
     def close(self) -> None:
         """Close websession and websocket to deCONZ."""
         if self.websocket:
             self.websocket.stop()
+        self._websocket_started = False
 
     async def refresh_state(self) -> None:
         """Read deCONZ parameters."""

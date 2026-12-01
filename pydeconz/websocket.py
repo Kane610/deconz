@@ -1,6 +1,6 @@
 """Python library to connect deCONZ and Home Assistant to work together."""
 
-from asyncio import Task, create_task, get_running_loop
+from asyncio import Task, TimerHandle, create_task, get_running_loop
 from collections import deque
 from collections.abc import Callable, Coroutine
 import enum
@@ -50,11 +50,13 @@ class WSClient:
 
         self.loop = get_running_loop()
         self._background_tasks: set[Task[Any]] = set()
+        self._running_task: Task[Any] | None = None
+        self._retry_timer: TimerHandle | None = None
 
         self._data: deque[dict[str, Any]] = deque()
         self._state = self._previous_state = State.NONE
 
-    def create_background_task(self, target: Coroutine[Any, Any, Any]) -> None:
+    def create_background_task(self, target: Coroutine[Any, Any, Any]) -> Task[Any]:
         """Save a reference to the result of target.
 
         To avoid a task disappearing mid-execution.
@@ -65,6 +67,7 @@ class WSClient:
         task = create_task(target)
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+        return task
 
     @property
     def data(self) -> dict[str, Any]:
@@ -92,7 +95,14 @@ class WSClient:
 
     def start(self) -> None:
         """Start websocket and update its state."""
-        self.create_background_task(self.running())
+        if self._running_task is not None and not self._running_task.done():
+            return
+        if self._retry_timer is not None:
+            self._retry_timer.cancel()
+            self._retry_timer = None
+        if self._state == State.STOPPED:
+            self.set_state(State.NONE)
+        self._running_task = self.create_background_task(self.running())
 
     async def running(self) -> None:
         """Start websocket connection."""
@@ -142,6 +152,11 @@ class WSClient:
     def stop(self) -> None:
         """Close websocket connection."""
         self.set_state(State.STOPPED)
+        if self._retry_timer is not None:
+            self._retry_timer.cancel()
+            self._retry_timer = None
+        for task in tuple(self._background_tasks):
+            task.cancel()
         LOGGER.info("Shutting down connection to deCONZ (%s)", self.host)
 
     def retry(self) -> None:
@@ -162,7 +177,6 @@ class WSClient:
 
         if self._previous_state == State.RUNNING:
             LOGGER.info("Reconnecting to deCONZ (%s)", self.host)
-            self.start()
-            return
 
-        self.loop.call_later(RETRY_TIMER, self.start)
+        delay = 0 if self._previous_state == State.RUNNING else RETRY_TIMER
+        self._retry_timer = self.loop.call_later(delay, self.start)

@@ -96,6 +96,18 @@ async def test_borrowed_session_and_host_change(
     assert not deconz_session.session.closed
 
 
+async def test_repeated_start_keeps_existing_websocket(deconz_session, mock_wsclient):
+    """Starting twice must not replace a live WebSocket client."""
+    deconz_session.start(websocketport=443)
+    websocket = deconz_session.websocket
+    deconz_session.start(websocketport=443)
+
+    mock_wsclient.assert_called_once()
+    assert deconz_session.websocket is websocket
+    websocket.start.assert_called_once()
+    deconz_session.close()
+
+
 async def test_websocket_config_provided_websocket_port(
     deconz_refresh_state, mock_wsclient
 ):

@@ -1,0 +1,117 @@
+"""Tests for WebSocket lifecycle behavior."""
+
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+import aiohttp
+from aiohttp import web
+
+from pydeconz.websocket import Signal, WSClient
+
+
+async def test_stop_closes_idle_websocket_and_start_is_idempotent(aiohttp_server):
+    """Close an idle socket and avoid opening duplicate connections."""
+    connected = asyncio.Event()
+    running = asyncio.Event()
+    disconnected = asyncio.Event()
+    connections = 0
+
+    async def websocket_handler(request):
+        nonlocal connections
+        connections += 1
+        websocket = web.WebSocketResponse()
+        await websocket.prepare(request)
+        connected.set()
+        async for _ in websocket:
+            pass
+        disconnected.set()
+        return websocket
+
+    app = web.Application()
+    app.router.add_get("/", websocket_handler)
+    server = await aiohttp_server(app)
+
+    async def on_signal(signal):
+        if signal == Signal.CONNECTION_STATE:
+            running.set()
+
+    async with aiohttp.ClientSession() as session:
+        client = WSClient(session, server.host, server.port, on_signal)
+        client.start()
+        client.start()
+        await asyncio.wait_for(connected.wait(), timeout=1)
+        await asyncio.wait_for(running.wait(), timeout=1)
+        client.start()
+        assert connections == 1
+
+        client.stop()
+        await asyncio.wait_for(disconnected.wait(), timeout=1)
+        assert not session.closed
+
+
+async def test_stop_cancels_pending_reconnect(monkeypatch):
+    """Stopping while a reconnect is scheduled must prevent another attempt."""
+    attempted = asyncio.Event()
+
+    class FailedConnection:
+        async def __aenter__(self):
+            attempted.set()
+            raise aiohttp.ClientConnectionError("offline")
+
+        async def __aexit__(self, *args):
+            return False
+
+    session = Mock()
+    session.ws_connect.side_effect = lambda *args, **kwargs: FailedConnection()
+    monkeypatch.setattr("pydeconz.websocket.RETRY_TIMER", 0.02)
+    client = WSClient(session, "host", 80, AsyncMock())
+    client.start()
+
+    await asyncio.wait_for(attempted.wait(), timeout=1)
+    client.stop()
+    await asyncio.sleep(0.05)
+
+    assert session.ws_connect.call_count == 1
+
+
+async def test_stop_before_connection_task_starts():
+    """Stopping immediately prevents a pending connection attempt."""
+    session = Mock()
+    client = WSClient(session, "host", 80, AsyncMock())
+    client.start()
+    client.stop()
+    await asyncio.sleep(0)
+
+    session.ws_connect.assert_not_called()
+
+
+async def test_reconnect_after_server_closes_socket(aiohttp_server):
+    """An unexpected disconnect still triggers an immediate reconnect."""
+    reconnected = asyncio.Event()
+    connections = 0
+
+    async def websocket_handler(request):
+        nonlocal connections
+        connections += 1
+        websocket = web.WebSocketResponse()
+        await websocket.prepare(request)
+        if connections == 1:
+            await websocket.close()
+        else:
+            reconnected.set()
+            async for _ in websocket:
+                pass
+        return websocket
+
+    app = web.Application()
+    app.router.add_get("/", websocket_handler)
+    server = await aiohttp_server(app)
+
+    async with aiohttp.ClientSession() as session:
+        client = WSClient(session, server.host, server.port, AsyncMock())
+        client.start()
+        try:
+            await asyncio.wait_for(reconnected.wait(), timeout=1)
+            assert connections == 2
+        finally:
+            client.stop()
