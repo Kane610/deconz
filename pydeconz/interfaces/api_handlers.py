@@ -65,7 +65,10 @@ class SubscriptionHandler:
         else:
             _id_filter = id_filter
 
-        subscription = (callback, event_filter)
+        def notify(event: EventType, id: str) -> None:
+            callback(event, id)
+
+        subscription = (notify, event_filter)
         for id in _id_filter:
             if id not in self._subscribers:
                 self._subscribers[id] = []

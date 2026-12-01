@@ -47,7 +47,10 @@ class EventHandler:
         if isinstance(resource_filter, ResourceGroup):
             resource_filter = (resource_filter,)
 
-        subscription = (callback, event_filter, resource_filter)
+        def notify(event: Event) -> None:
+            callback(event)
+
+        subscription = (notify, event_filter, resource_filter)
         self._subscribers.append(subscription)
         subscribed = True
 

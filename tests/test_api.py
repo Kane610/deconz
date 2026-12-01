@@ -242,6 +242,38 @@ async def test_unsubscribe_does_not_remove_duplicate_subscription(
     unsubscribe_second()
 
 
+async def test_handler_unsubscribe_removes_the_correct_registration(
+    deconz_refresh_state, mock_websocket_event
+):
+    """Unsubscribing a later duplicate must preserve handler callback ordering."""
+    session = await deconz_refresh_state(
+        lights={"1": {"type": "On/Off light"}, "2": {"type": "On/Off light"}}
+    )
+    calls = []
+
+    def repeated(event, resource_id):
+        calls.append("repeated")
+
+    def middle(event, resource_id):
+        calls.append("middle")
+
+    unsubscribe_first = session.lights.subscribe(repeated, id_filter=("1", "2"))
+    session.lights.subscribe(middle, id_filter=("1", "2"))
+    unsubscribe_last = session.lights.subscribe(repeated, id_filter=("1", "2"))
+    unsubscribe_last()
+
+    for light_id in ("1", "2"):
+        await mock_websocket_event(
+            resource=ResourceGroup.LIGHT,
+            id=light_id,
+            unique_id=light_id,
+            data={"state": {"on": True}},
+        )
+
+    assert calls == ["repeated", "middle", "repeated", "middle"]
+    unsubscribe_first()
+
+
 async def test_resource_unsubscribe_preserves_identical_subscription(
     deconz_refresh_state, mock_websocket_event
 ):

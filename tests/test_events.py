@@ -85,6 +85,27 @@ async def test_event_unsubscribe_preserves_identical_subscription():
     unsubscribe_second()
 
 
+async def test_event_unsubscribe_removes_the_correct_registration():
+    """Unsubscribing a later duplicate must preserve event callback ordering."""
+    event_handler = EventHandler(gateway=Mock())
+    calls = []
+
+    def repeated(event):
+        calls.append("repeated")
+
+    def middle(event):
+        calls.append("middle")
+
+    unsubscribe_first = event_handler.subscribe(repeated)
+    event_handler.subscribe(middle)
+    unsubscribe_last = event_handler.subscribe(repeated)
+    unsubscribe_last()
+    event_handler.handler(RAW_EVENT)
+
+    assert calls == ["repeated", "middle"]
+    unsubscribe_first()
+
+
 @pytest.mark.parametrize(
     "raw",
     [

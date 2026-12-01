@@ -50,7 +50,7 @@ Resource handlers such as ``gateway.lights.lights`` retain existing resource
 objects when their state is updated. Resource callbacks can be registered with
 ``register_callback()`` and removed with ``remove_callback()``, or registered
 with ``subscribe()``, which returns an unsubscribe function. Resource and
-event unsubscribe functions may be called more than once. Each resource
+event unsubscribe functions may be called more than once. Each
 subscription can be removed independently, even when the same callback was
 registered multiple times. Event delivery uses the subscriptions present
 when dispatch starts, so changes during a callback apply to the next event.
