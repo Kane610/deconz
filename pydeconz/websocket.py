@@ -59,6 +59,7 @@ class WSClient:
         self._background_tasks: set[Task[Any]] = set()
         self._running_task: Task[Any] | None = None
         self._retry_timer: TimerHandle | None = None
+        self._restart_requested = False
 
         self._data: deque[dict[str, Any]] = deque()
         self._state = self._previous_state = State.NONE
@@ -81,6 +82,9 @@ class WSClient:
         self._background_tasks.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             LOGGER.error("WebSocket background task failed", exc_info=error)
+        if self._restart_requested and self.is_closed:
+            self._restart_requested = False
+            self.start()
 
     @property
     def data(self) -> dict[str, Any]:
@@ -114,7 +118,11 @@ class WSClient:
         )
 
     def start(self) -> None:
-        """Start websocket and update its state."""
+        """Start websocket, waiting for any previous shutdown to finish."""
+        if self._state == State.STOPPED and not self.is_closed:
+            self._restart_requested = True
+            return
+        self._restart_requested = False
         if self._running_task is not None and not self._running_task.done():
             return
         if self._retry_timer is not None:
@@ -170,7 +178,8 @@ class WSClient:
             self.retry()
 
     def stop(self) -> None:
-        """Close websocket connection."""
+        """Close websocket connection and cancel any queued restart."""
+        self._restart_requested = False
         if self._state == State.STOPPED:
             return
         self.set_state(State.STOPPED)

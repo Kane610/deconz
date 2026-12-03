@@ -103,6 +103,116 @@ async def test_stop_before_connection_task_starts():
     session.ws_connect.assert_not_called()
 
 
+@pytest.mark.parametrize("cancel_restart", [False, True])
+async def test_restart_waits_for_previous_shutdown(cancel_restart):
+    """Queue one restart after cleanup, unless another stop cancels it."""
+    first_receiving = asyncio.Event()
+    second_receiving = asyncio.Event()
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    callback_started = asyncio.Event()
+    callback_closing = asyncio.Event()
+    release_callback = asyncio.Event()
+
+    class Connection:
+        def __init__(self, receiving, wait_on_close):
+            self.receiving = receiving
+            self.wait_on_close = wait_on_close
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            if self.wait_on_close:
+                closing.set()
+                await release.wait()
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            self.receiving.set()
+            await asyncio.Event().wait()
+            raise StopAsyncIteration
+
+    session = Mock()
+    session.ws_connect.side_effect = [
+        Connection(first_receiving, True),
+        Connection(second_receiving, False),
+    ]
+    client = WSClient(session, "host", 80, AsyncMock())
+    client.start()
+    await asyncio.wait_for(first_receiving.wait(), timeout=1)
+    original_task = client._running_task
+
+    async def delayed_callback():
+        callback_started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            callback_closing.set()
+            await release_callback.wait()
+
+    callback_task = client.create_background_task(delayed_callback())
+    await asyncio.wait_for(callback_started.wait(), timeout=1)
+    try:
+        client.stop()
+        client.start()
+        client.start()
+        await asyncio.wait_for(closing.wait(), timeout=1)
+        await asyncio.wait_for(callback_closing.wait(), timeout=1)
+        assert session.ws_connect.call_count == 1
+
+        if cancel_restart:
+            client.stop()
+        release.set()
+        await asyncio.gather(original_task, return_exceptions=True)
+        assert session.ws_connect.call_count == 1
+        release_callback.set()
+        await asyncio.gather(callback_task, return_exceptions=True)
+
+        if cancel_restart:
+            await asyncio.sleep(0)
+            assert session.ws_connect.call_count == 1
+        else:
+            await asyncio.wait_for(second_receiving.wait(), timeout=1)
+            assert session.ws_connect.call_count == 2
+    finally:
+        release.set()
+        release_callback.set()
+        client.stop()
+        await asyncio.wait_for(client.wait_closed(), timeout=1)
+
+
+async def test_restart_before_first_connection_task_starts(aiohttp_server):
+    """Restart even if the first connection task has not begun running."""
+    connected = asyncio.Event()
+
+    async def websocket_handler(request):
+        websocket = web.WebSocketResponse()
+        await websocket.prepare(request)
+        connected.set()
+        async for _ in websocket:
+            pass
+        return websocket
+
+    app = web.Application()
+    app.router.add_get("/", websocket_handler)
+    server = await aiohttp_server(app)
+
+    async with aiohttp.ClientSession() as session:
+        client = WSClient(session, server.host, server.port, AsyncMock())
+        client.start()
+        client.stop()
+        client.start()
+        try:
+            await asyncio.wait_for(connected.wait(), timeout=1)
+        finally:
+            client.stop()
+            await asyncio.wait_for(client.wait_closed(), timeout=1)
+
+
 async def test_wait_closed_waits_for_connection_cleanup():
     """Wait until cancelled connection cleanup has completed."""
     receiving = asyncio.Event()
