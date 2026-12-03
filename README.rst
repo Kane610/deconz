@@ -70,9 +70,11 @@ The library uses HTTP, so API keys and payloads are sent without transport
 encryption. Review logs before sharing them.
 
 Cancelling a command during a bridge-busy retry propagates cancellation. A
-new command for the same path can supersede an earlier pending retry; the
-superseded call currently returns an empty dictionary rather than a gateway
-response.
+new ``request_with_retry()`` call for the same path supersedes older pending
+retries. If an older in-flight request subsequently reports the bridge is
+busy, it is not retried. A request already sent to the gateway cannot be
+undone. Superseded calls currently return an empty dictionary rather than a
+gateway response. Calls to ``request()`` do not supersede retries.
 
 **Acknowledgements**
  * Mattias Flodins custom deCONZ component was a great source of inspiration.

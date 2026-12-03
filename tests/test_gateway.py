@@ -838,6 +838,18 @@ async def test_cancelling_caller_during_retry_propagates(deconz_session):
 
     assert task.cancelled()
     assert not deconz_session._sleep_tasks
+    assert not deconz_session._retry_requests
+
+
+async def test_retry_tracking_is_cleared_on_request_error(deconz_session):
+    """Propagate request failures without retaining retry ownership."""
+    with (
+        patch.object(deconz_session, "request", side_effect=RequestError("offline")),
+        pytest.raises(RequestError, match="offline"),
+    ):
+        await deconz_session.request_with_retry("put", "/lights/1/state")
+
+    assert not deconz_session._retry_requests
 
 
 async def test_new_request_supersedes_completed_retry_timer(deconz_session):
@@ -925,3 +937,131 @@ async def test_exhausted_request_does_not_untrack_another_retry(deconz_session):
                 await gather(older, pending, return_exceptions=True)
             else:
                 await gather(older, return_exceptions=True)
+
+
+@pytest.mark.parametrize("newer_busy", [False, True])
+async def test_newer_command_prevents_older_inflight_retry(deconz_session, newer_busy):
+    """A later command supersedes an older request that becomes busy in flight."""
+    path = "/lights/1/state"
+    older_started = Event()
+    release_older = Event()
+    newer_sleeping = Event()
+    calls = []
+
+    async def request(method, path, json):
+        command = json["command"]
+        calls.append(command)
+        if command == "older":
+            older_started.set()
+            await release_older.wait()
+            raise BridgeBusy
+        if command == "newer" and newer_busy:
+            raise BridgeBusy
+        return {"result": command}
+
+    async def retry_sleep(delay):
+        newer_sleeping.set()
+        await Event().wait()
+
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", side_effect=retry_sleep),
+    ):
+        older = create_task(
+            deconz_session.request_with_retry("put", path, {"command": "older"})
+        )
+        newer = None
+        try:
+            await wait_for(older_started.wait(), timeout=1)
+            newer = create_task(
+                deconz_session.request_with_retry("put", path, {"command": "newer"})
+            )
+            if newer_busy:
+                await wait_for(newer_sleeping.wait(), timeout=1)
+            else:
+                assert await newer == {"result": "newer"}
+
+            release_older.set()
+            assert await wait_for(shield(older), timeout=1) == {}
+            if newer_busy:
+                assert await deconz_session.request_with_retry(
+                    "put", path, {"command": "latest"}
+                ) == {"result": "latest"}
+                assert await wait_for(shield(newer), timeout=1) == {}
+
+            assert calls == (
+                ["older", "newer", "latest"] if newer_busy else ["older", "newer"]
+            )
+            assert not deconz_session._sleep_tasks
+            assert not deconz_session._retry_requests
+        finally:
+            older.cancel()
+            if newer is not None:
+                newer.cancel()
+                await gather(older, newer, return_exceptions=True)
+            else:
+                await gather(older, return_exceptions=True)
+
+
+async def test_newer_command_does_not_change_successful_inflight_result(deconz_session):
+    """A newer command cannot undo an older request already accepted by deCONZ."""
+    path = "/lights/1/state"
+    older_started = Event()
+    release_older = Event()
+
+    async def request(method, path, json):
+        if json["command"] == "older":
+            older_started.set()
+            await release_older.wait()
+        return {"result": json["command"]}
+
+    with patch.object(deconz_session, "request", side_effect=request):
+        older = create_task(
+            deconz_session.request_with_retry("put", path, {"command": "older"})
+        )
+        try:
+            await wait_for(older_started.wait(), timeout=1)
+            assert await deconz_session.request_with_retry(
+                "put", path, {"command": "newer"}
+            ) == {"result": "newer"}
+            release_older.set()
+            assert await wait_for(older, timeout=1) == {"result": "older"}
+            assert not deconz_session._retry_requests
+        finally:
+            older.cancel()
+            await gather(older, return_exceptions=True)
+
+
+async def test_new_command_on_another_path_does_not_supersede_retry(deconz_session):
+    """Keep retry ownership independent for different resource paths."""
+    older_started = Event()
+    release_older = Event()
+    older_attempts = 0
+
+    async def request(method, path, json):
+        nonlocal older_attempts
+        if path == "/lights/1/state":
+            older_attempts += 1
+            if older_attempts == 1:
+                older_started.set()
+                await release_older.wait()
+                raise BridgeBusy
+        return {"result": path}
+
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", new_callable=AsyncMock),
+    ):
+        older = create_task(deconz_session.request_with_retry("put", "/lights/1/state"))
+        try:
+            await wait_for(older_started.wait(), timeout=1)
+            assert await deconz_session.request_with_retry(
+                "put", "/lights/2/state"
+            ) == {"result": "/lights/2/state"}
+            release_older.set()
+            assert await wait_for(older, timeout=1) == {"result": "/lights/1/state"}
+            assert older_attempts == 2
+            assert not deconz_session._retry_requests
+        finally:
+            older.cancel()
+            await gather(older, return_exceptions=True)
