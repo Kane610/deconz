@@ -4,8 +4,10 @@ pytest --cov-report term-missing --cov=pydeconz.api tests/test_api.py
 """
 
 from asyncio import CancelledError
+import gc
 import logging
 from unittest.mock import Mock, call
+import weakref
 
 import pytest
 
@@ -102,6 +104,50 @@ async def test_resource_callback_failure_does_not_block_handler_notification(
     ]
     assert len(records) == 1
     assert "RuntimeError" in records[0].message
+
+
+def test_resource_unsubscribe_releases_resource_and_callback():
+    """A retained unsubscribe function must not retain an inactive subscription."""
+
+    class Subscriber:
+        def callback(self):
+            pass
+
+    item = APIItem("1", {})
+    subscriber = Subscriber()
+    item_ref = weakref.ref(item)
+    subscriber_ref = weakref.ref(subscriber)
+    unsubscribe = item.subscribe(subscriber.callback)
+    del item, subscriber
+    gc.collect()
+
+    assert item_ref() is not None
+    assert subscriber_ref() is not None
+    unsubscribe()
+    gc.collect()
+    assert item_ref() is None
+    assert subscriber_ref() is None
+    unsubscribe()
+
+
+def test_resource_unsubscribe_during_dispatch_preserves_delivery_snapshot():
+    """Unsubscribing another callback takes effect after the current update."""
+    item = APIItem("1", {})
+    calls = []
+
+    def first():
+        calls.append("first")
+        unsubscribe_second()
+
+    def second():
+        calls.append("second")
+
+    item.subscribe(first)
+    unsubscribe_second = item.subscribe(second)
+    item.update({"state": {"on": True}})
+    item.update({"state": {"on": False}})
+
+    assert calls == ["first", "second", "first"]
 
 
 def test_handler_releases_empty_id_filters():

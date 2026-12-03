@@ -54,15 +54,16 @@ class APIItem:
             callback()
 
         self._subscribers.append(notify)
-        subscribed = True
+        subscription: tuple[APIItem, SubscriptionType] | None = (self, notify)
 
         def unsubscribe() -> None:
             """Unsubscribe callback."""
-            nonlocal subscribed
-            if not subscribed:
+            nonlocal subscription
+            if subscription is None:
                 return
-            subscribed = False
-            self._subscribers.remove(notify)
+            item, registered_callback = subscription
+            subscription = None
+            item._subscribers.remove(registered_callback)
 
         return unsubscribe
 
