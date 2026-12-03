@@ -6,7 +6,7 @@ pytest --cov-report term-missing --cov=pydeconz.utils tests/test_utils.py
 from __future__ import annotations
 
 import logging
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import aiohttp
 import pytest
@@ -38,6 +38,43 @@ async def test_delete_all_keys() -> None:
         new=AsyncMock(return_value={"whitelist": {1: "123", 2: "456"}}),
     ):
         await utils.delete_all_keys(session, IP, PORT, API_KEY)
+
+
+async def test_delete_all_keys_does_not_reuse_previous_api_key() -> None:
+    """Each call should protect only its own key when no list is provided."""
+    session = Mock()
+    whitelist = {"first-key": {}, "second-key": {}}
+    with (
+        patch(
+            "pydeconz.utils.request",
+            new=AsyncMock(return_value={"whitelist": whitelist}),
+        ),
+        patch("pydeconz.utils.delete_api_key", new_callable=AsyncMock) as delete,
+    ):
+        await utils.delete_all_keys(session, IP, PORT, "first-key")
+        delete.assert_awaited_once_with(session, IP, PORT, "second-key")
+        delete.reset_mock()
+
+        await utils.delete_all_keys(session, IP, PORT, "second-key")
+        delete.assert_awaited_once_with(session, IP, PORT, "first-key")
+
+
+async def test_delete_all_keys_preserves_explicit_list_behavior() -> None:
+    """Keep the supplied keys and retain the existing list mutation behavior."""
+    session = Mock()
+    keep = ["protected-key"]
+    whitelist = {"current-key": {}, "protected-key": {}, "other-key": {}}
+    with (
+        patch(
+            "pydeconz.utils.request",
+            new=AsyncMock(return_value={"whitelist": whitelist}),
+        ),
+        patch("pydeconz.utils.delete_api_key", new_callable=AsyncMock) as delete,
+    ):
+        await utils.delete_all_keys(session, IP, PORT, "current-key", keep)
+
+    assert keep == ["protected-key", "current-key"]
+    assert delete.await_args_list == [call(session, IP, PORT, "other-key")]
 
 
 async def test_get_bridge_id() -> None:

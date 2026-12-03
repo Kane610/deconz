@@ -43,13 +43,15 @@ async def delete_all_keys(
     host: str,
     port: int,
     api_key: str,
-    api_keys: list[str] = [],
+    api_keys: list[str] | None = None,
 ) -> None:
-    """Delete all API keys except for the ones provided to the method."""
+    """Delete other keys, appending the current key to a supplied keep list."""
     url = f"http://{host}:{port}/api/{api_key}/config"
 
     response = await request(session.get, url)
 
+    if api_keys is None:
+        api_keys = []
     api_keys.append(api_key)
     for key in response["whitelist"]:
         if key not in api_keys:
