@@ -38,10 +38,12 @@ closing it. ``gateway.connection_config`` contains the connection settings;
 ``gateway.config`` contains the gateway's reported configuration. Existing
 ``session``, ``host``, ``port`` and ``api_key`` attributes remain mutable.
 ``start()`` and ``close()`` are synchronous: ``start()`` schedules
-the WebSocket connection, and ``close()`` cancels the connection and pending
-retries without waiting for shutdown. Use ``await gateway.async_close()`` to
-wait for connection and callback tasks to finish before closing the HTTP
-session. Undelivered WebSocket messages are discarded when stopping. Calling
+the WebSocket connection, and ``close()`` stops it and supersedes outstanding
+retry-enabled commands without waiting for shutdown. Use
+``await gateway.async_close()`` to wait for WebSocket connection and callback
+tasks to finish. It does not wait for in-flight HTTP requests; the caller must
+manage those before closing the HTTP session. Undelivered WebSocket messages
+are discarded when stopping. Calling
 ``start()`` again while it is already started does not create another
 connection. The WebSocket port is taken from the gateway configuration
 loaded by ``refresh_state()``, or can be supplied to
@@ -74,8 +76,14 @@ Cancelling a command during a bridge-busy retry propagates cancellation. A
 new ``request_with_retry()`` call for the same path supersedes older pending
 retries. If an older in-flight request subsequently reports the bridge is
 busy, it is not retried. A request already sent to the gateway cannot be
-undone. Superseded calls currently return an empty dictionary rather than a
-gateway response. Calls to ``request()`` do not supersede retries.
+undone. ``close()`` also supersedes pending retries and prevents in-flight
+retry-enabled commands from retrying if they subsequently report the bridge
+is busy. Superseded calls return an empty dictionary rather than a gateway
+response, except that an older call superseded by a newer same-path call can
+still raise ``BridgeBusy`` if it has exhausted its retries. Calls to
+``request()`` do not supersede retries. If connection settings are changed
+while retries are active, call ``close()`` first to prevent commands from
+being retried with the new settings.
 
 For opt-in response checking, use ``await gateway.request_checked(method,
 path, json)``. It checks the HTTP status and every top-level deCONZ result,

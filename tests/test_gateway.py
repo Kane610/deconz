@@ -77,7 +77,7 @@ async def test_connection_configuration_preserves_mutable_attributes(deconz_sess
     assert config.session is replacement_session
     deconz_session.session = original_session
 
-    deconz_session.host = "new-host"
+    deconz_session.connection_config.host = "new-host"
     deconz_session.port = 8080
     deconz_session.api_key = "new-key"
     assert (config.host, config.port, config.api_key) == ("new-host", 8080, "new-key")
@@ -967,6 +967,196 @@ async def test_cancelling_caller_during_retry_propagates(deconz_session):
             await task
 
     assert task.cancelled()
+    assert not deconz_session._sleep_tasks
+    assert not deconz_session._retry_requests
+
+
+@pytest.mark.parametrize("async_close", [False, True])
+async def test_close_supersedes_pending_retries_before_host_change(
+    deconz_session, async_close
+):
+    """Do not send commands waiting to retry to a later gateway host."""
+    sleeping = [Event(), Event()]
+    targets = []
+
+    async def request(method, path, json):
+        targets.append((deconz_session.host, path))
+        if deconz_session.host == "host":
+            raise BridgeBusy
+        return {"result": "new host"}
+
+    async def retry_sleep(delay):
+        sleeping.pop(0).set()
+        await Event().wait()
+
+    first_sleep, second_sleep = sleeping
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", side_effect=retry_sleep),
+    ):
+        tasks = [
+            create_task(deconz_session.request_with_retry("put", path))
+            for path in ("/lights/1/state", "/lights/2/state")
+        ]
+        try:
+            await wait_for(gather(first_sleep.wait(), second_sleep.wait()), timeout=1)
+            if async_close:
+                await deconz_session.async_close()
+            else:
+                deconz_session.close()
+            deconz_session.host = "new-host"
+
+            assert await wait_for(gather(*tasks), timeout=1) == [{}, {}]
+            assert await deconz_session.request_with_retry(
+                "put", "/lights/1/state"
+            ) == {"result": "new host"}
+            assert targets == [
+                ("host", "/lights/1/state"),
+                ("host", "/lights/2/state"),
+                ("new-host", "/lights/1/state"),
+            ]
+            assert not deconz_session._sleep_tasks
+            assert not deconz_session._retry_requests
+            assert not deconz_session.session.closed
+        finally:
+            for task in tasks:
+                task.cancel()
+            await gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("successful", [False, True])
+@pytest.mark.parametrize("tries", [0, 2])
+async def test_close_does_not_cancel_inflight_request(
+    deconz_session, successful, tries
+):
+    """Allow an in-flight command to finish but do not retry it after close."""
+    started = Event()
+    release = Event()
+    targets = []
+
+    async def request(method, path, json):
+        targets.append(deconz_session.host)
+        started.set()
+        await release.wait()
+        if not successful:
+            raise BridgeBusy
+        return {"result": "accepted"}
+
+    with patch.object(deconz_session, "request", side_effect=request):
+        task = create_task(
+            deconz_session.request_with_retry("put", "/lights/1/state", tries=tries)
+        )
+        try:
+            await wait_for(started.wait(), timeout=1)
+            deconz_session.close()
+            deconz_session.host = "new-host"
+            release.set()
+
+            assert await wait_for(task, timeout=1) == (
+                {"result": "accepted"} if successful else {}
+            )
+            assert targets == ["host"]
+            assert not deconz_session._retry_requests
+        finally:
+            release.set()
+            task.cancel()
+            await gather(task, return_exceptions=True)
+
+
+async def test_caller_cancellation_takes_precedence_after_close(deconz_session):
+    """Closing and caller cancellation together still propagate cancellation."""
+    sleeping = Event()
+
+    async def retry_sleep(delay):
+        sleeping.set()
+        await Event().wait()
+
+    with (
+        patch.object(deconz_session, "request", side_effect=BridgeBusy),
+        patch("pydeconz.gateway.sleep", side_effect=retry_sleep),
+    ):
+        task = create_task(deconz_session.request_with_retry("put", "/lights/1/state"))
+        await wait_for(sleeping.wait(), timeout=1)
+        deconz_session.close()
+        task.cancel()
+        with pytest.raises(CancelledError):
+            await task
+
+    assert not deconz_session._sleep_tasks
+    assert not deconz_session._retry_requests
+
+
+async def test_close_after_retry_timer_finishes_prevents_retry(deconz_session):
+    """A completed timer cannot resume a command after close."""
+    calls = []
+
+    async def request(method, path, json):
+        calls.append(path)
+        raise BridgeBusy
+
+    async def retry_sleep(delay):
+        deconz_session.close()
+
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", side_effect=retry_sleep),
+    ):
+        assert await deconz_session.request_with_retry("put", "/lights/1/state") == {}
+
+    assert calls == ["/lights/1/state"]
+    assert not deconz_session._sleep_tasks
+    assert not deconz_session._retry_requests
+
+
+async def test_old_inflight_request_does_not_untrack_post_close_retry(deconz_session):
+    """An old busy response cannot disturb a new retry on the same path."""
+    started = Event()
+    release = Event()
+    sleeping = Event()
+    path = "/lights/1/state"
+
+    async def request(method, path, json):
+        if json["command"] == "old":
+            started.set()
+            await release.wait()
+        if json["command"] != "latest":
+            raise BridgeBusy
+        return {"result": "latest"}
+
+    async def retry_sleep(delay):
+        sleeping.set()
+        await Event().wait()
+
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", side_effect=retry_sleep),
+    ):
+        old = create_task(
+            deconz_session.request_with_retry("put", path, {"command": "old"}, tries=2)
+        )
+        new = None
+        try:
+            await wait_for(started.wait(), timeout=1)
+            deconz_session.close()
+            new = create_task(
+                deconz_session.request_with_retry("put", path, {"command": "new"})
+            )
+            await wait_for(sleeping.wait(), timeout=1)
+            release.set()
+            assert await wait_for(old, timeout=1) == {}
+            assert await deconz_session.request_with_retry(
+                "put", path, {"command": "latest"}
+            ) == {"result": "latest"}
+            assert await wait_for(new, timeout=1) == {}
+        finally:
+            release.set()
+            old.cancel()
+            if new is not None:
+                new.cancel()
+                await gather(old, new, return_exceptions=True)
+            else:
+                await gather(old, return_exceptions=True)
+
     assert not deconz_session._sleep_tasks
     assert not deconz_session._retry_requests
 

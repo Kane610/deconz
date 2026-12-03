@@ -56,6 +56,7 @@ class DeconzSession:
 
         self._sleep_tasks: dict[str, _PendingRetry] = {}
         self._retry_requests: dict[str, object] = {}
+        self._retry_generation = 0
 
         self.connection_status_callback = connection_status
 
@@ -166,7 +167,14 @@ class DeconzSession:
         self._websocket_started = True
 
     def close(self) -> None:
-        """Request the websocket to stop without closing the HTTP session."""
+        """Stop the websocket and supersede retries without closing the HTTP session."""
+        self._retry_generation += 1
+        self._retry_requests.clear()
+        for pending in self._sleep_tasks.values():
+            pending.superseded = True
+            pending.task.cancel()
+        self._sleep_tasks.clear()
+
         if self.websocket:
             self.websocket.stop()
             if self.websocket not in self._closing_websockets:
@@ -217,8 +225,9 @@ class DeconzSession:
         json: dict[str, Any] | None = None,
         tries: int = 0,
     ) -> dict[str, Any]:
-        """Retry on BridgeBusy unless a newer same-path retry request supersedes it."""
+        """Retry on BridgeBusy until superseded by close or a newer same-path call."""
         request = object()
+        generation = self._retry_generation
         self._retry_requests[path] = request
         if pending := self._sleep_tasks.pop(path, None):
             pending.superseded = True
@@ -229,6 +238,8 @@ class DeconzSession:
                 try:
                     return await self.request(method, path, json)
                 except BridgeBusy:
+                    if generation != self._retry_generation:
+                        return {}
                     tries += 1
                     if tries >= 3:
                         raise
