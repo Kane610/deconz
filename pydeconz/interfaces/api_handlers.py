@@ -86,6 +86,8 @@ class SubscriptionHandler:
                     continue
                 if subscription in self._subscribers[id]:
                     self._subscribers[id].remove(subscription)
+                    if id != ID_FILTER_ALL and not self._subscribers[id]:
+                        del self._subscribers[id]
 
         return unsubscribe
 

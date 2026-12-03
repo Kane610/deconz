@@ -7,7 +7,7 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from pydeconz.interfaces.api_handlers import ID_FILTER_ALL
+from pydeconz.interfaces.api_handlers import ID_FILTER_ALL, SubscriptionHandler
 from pydeconz.interfaces.events import EventType
 from pydeconz.models import ResourceGroup
 from pydeconz.models.api import APIItem
@@ -27,6 +27,59 @@ def test_resource_update_reports_keys_for_new_nested_data(initial):
     assert item.raw["state"] == {"on": True, "reachable": True}
     assert item.changed_keys == {"state", "on", "reachable"}
     callback.assert_called_once_with()
+
+
+def test_handler_releases_empty_id_filters():
+    """Release unused ID entries without disturbing other subscriptions."""
+    handler = SubscriptionHandler()
+    first = Mock()
+    second = Mock()
+    wildcard = Mock()
+    unsubscribe_first = handler.subscribe(first, id_filter=("1", "2"))
+    unsubscribe_second = handler.subscribe(second, id_filter=("1", "2"))
+    unsubscribe_wildcard = handler.subscribe(wildcard)
+
+    unsubscribe_first()
+    handler.signal_subscribers(EventType.CHANGED, "1")
+    first.assert_not_called()
+    second.assert_called_once_with(EventType.CHANGED, "1")
+    wildcard.assert_called_once_with(EventType.CHANGED, "1")
+
+    unsubscribe_second()
+    unsubscribe_second()
+    unsubscribe_wildcard()
+    assert handler._subscribers == {ID_FILTER_ALL: []}
+
+    unsubscribe_again = handler.subscribe(first, id_filter="1")
+    handler.signal_subscribers(EventType.CHANGED, "1")
+    first.assert_called_once_with(EventType.CHANGED, "1")
+    unsubscribe_again()
+    assert handler._subscribers == {ID_FILTER_ALL: []}
+
+
+def test_handler_releases_filters_during_dispatch():
+    """Keep the current delivery snapshot when a filter is removed and reused."""
+    handler = SubscriptionHandler()
+    calls = []
+
+    def first(event, resource_id):
+        calls.append("first")
+        unsubscribe_first()
+        unsubscribe_second()
+        handler.subscribe(third, id_filter="1")
+
+    def second(event, resource_id):
+        calls.append("second")
+
+    def third(event, resource_id):
+        calls.append("third")
+
+    unsubscribe_first = handler.subscribe(first, id_filter="1")
+    unsubscribe_second = handler.subscribe(second, id_filter="1")
+    handler.signal_subscribers(EventType.CHANGED, "1")
+    handler.signal_subscribers(EventType.CHANGED, "1")
+
+    assert calls == ["first", "second", "third"]
 
 
 async def test_api_items(mock_aioresponse, deconz_refresh_state):
@@ -128,7 +181,7 @@ async def test_api_items(mock_aioresponse, deconz_refresh_state):
     assert len(apiitems._subscribers["1"]) == 1
 
     unsub_apiitems_1_update()
-    assert len(apiitems._subscribers["1"]) == 0
+    assert "1" not in apiitems._subscribers
 
     # Unsubscribe without ID in subscribers
     unsub_apiitems_4 = apiitems.subscribe(Mock(), id_filter="4")
