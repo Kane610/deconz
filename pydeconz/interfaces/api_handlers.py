@@ -39,9 +39,13 @@ class SubscriptionHandler:
         subscribers: list[SubscriptionType] = (
             self._subscribers.get(id, []) + self._subscribers[ID_FILTER_ALL]
         )
+        notified: set[CallbackType] = set()
         for callback, event_filter in subscribers:
-            if event_filter is not None and event not in event_filter:
+            if callback in notified or (
+                event_filter is not None and event not in event_filter
+            ):
                 continue
+            notified.add(callback)
             callback(event, id)
 
     def subscribe(

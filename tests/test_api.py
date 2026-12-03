@@ -180,6 +180,52 @@ def test_handler_releases_empty_id_filters():
     assert handler._subscribers == {ID_FILTER_ALL: []}
 
 
+@pytest.mark.parametrize(
+    ("id_filter", "resource_id"),
+    [(("1", "1"), "1"), (("*", "1"), "1"), (("*",), "*")],
+)
+def test_handler_delivers_once_per_subscription_with_overlapping_filters(
+    id_filter, resource_id
+):
+    """Deliver once per matching subscription, not once per matching filter."""
+    handler = SubscriptionHandler()
+    callback = Mock()
+    unsubscribe_first = handler.subscribe(
+        callback, event_filter=EventType.CHANGED, id_filter=id_filter
+    )
+    unsubscribe_second = handler.subscribe(
+        callback, event_filter=EventType.CHANGED, id_filter=resource_id
+    )
+
+    handler.signal_subscribers(EventType.ADDED, resource_id)
+    callback.assert_not_called()
+    handler.signal_subscribers(EventType.CHANGED, resource_id)
+    assert callback.call_args_list == [call(EventType.CHANGED, resource_id)] * 2
+
+    unsubscribe_first()
+    handler.signal_subscribers(EventType.CHANGED, resource_id)
+    assert callback.call_count == 3
+    unsubscribe_second()
+    handler.signal_subscribers(EventType.CHANGED, resource_id)
+    assert callback.call_count == 3
+    assert handler._subscribers == {ID_FILTER_ALL: []}
+
+
+def test_overlapping_handler_filters_preserve_delivery_order():
+    """Deliver overlapping subscriptions in their first matching position."""
+    handler = SubscriptionHandler()
+    calls = []
+    handler.subscribe(
+        lambda event, resource_id: calls.append("first"), id_filter=("*", "1")
+    )
+    handler.subscribe(lambda event, resource_id: calls.append("second"), id_filter="1")
+    handler.subscribe(lambda event, resource_id: calls.append("wildcard"))
+
+    handler.signal_subscribers(EventType.CHANGED, "1")
+
+    assert calls == ["first", "second", "wildcard"]
+
+
 @pytest.mark.parametrize("id_filter", [None, ("1", "2"), ("1", "1")])
 def test_handler_unsubscribe_releases_handler_and_callback(id_filter):
     """A retained unsubscribe function must not retain an inactive subscription."""
