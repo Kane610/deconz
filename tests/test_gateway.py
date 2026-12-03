@@ -838,3 +838,57 @@ async def test_cancelling_caller_during_retry_propagates(deconz_session):
 
     assert task.cancelled()
     assert not deconz_session._sleep_tasks
+
+
+async def test_exhausted_request_does_not_untrack_another_retry(deconz_session):
+    """Keep a later pending retry cancellable when an older request exhausts."""
+    older_started = Event()
+    release_older = Event()
+    pending_sleeping = Event()
+    path = "/lights/1/state"
+
+    async def request(method, path, json):
+        if json["command"] == "older":
+            older_started.set()
+            await release_older.wait()
+            raise BridgeBusy
+        if json["command"] == "pending":
+            raise BridgeBusy
+        return {"result": "new"}
+
+    async def wait_for_retry(delay):
+        pending_sleeping.set()
+        await Event().wait()
+
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", side_effect=wait_for_retry),
+    ):
+        older = create_task(
+            deconz_session.request_with_retry(
+                "put", path, {"command": "older"}, tries=2
+            )
+        )
+        pending = None
+        try:
+            await wait_for(older_started.wait(), timeout=1)
+            pending = create_task(
+                deconz_session.request_with_retry("put", path, {"command": "pending"})
+            )
+            await wait_for(pending_sleeping.wait(), timeout=1)
+            release_older.set()
+            with pytest.raises(BridgeBusy):
+                await older
+
+            assert await deconz_session.request_with_retry(
+                "put", path, {"command": "new"}
+            ) == {"result": "new"}
+            assert await wait_for(shield(pending), timeout=1) == {}
+            assert not deconz_session._sleep_tasks
+        finally:
+            older.cancel()
+            if pending is not None:
+                pending.cancel()
+                await gather(older, pending, return_exceptions=True)
+            else:
+                await gather(older, return_exceptions=True)

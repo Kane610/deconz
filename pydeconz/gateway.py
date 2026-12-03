@@ -233,7 +233,6 @@ class DeconzSession:
 
                 return await self.request_with_retry(method, path, json, tries)
 
-            self._sleep_tasks.pop(path, None)
             raise BridgeBusy
 
     async def request(
