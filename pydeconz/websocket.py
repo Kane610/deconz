@@ -7,6 +7,7 @@ from asyncio import (
     create_task,
     gather,
     get_running_loop,
+    shield,
 )
 from collections import deque
 from collections.abc import Callable, Coroutine
@@ -193,7 +194,9 @@ class WSClient:
 
     async def wait_closed(self) -> None:
         """Wait for the connection and callback tasks to finish."""
-        results = await gather(*tuple(self._background_tasks), return_exceptions=True)
+        results = await shield(
+            gather(*tuple(self._background_tasks), return_exceptions=True)
+        )
         for result in results:
             if isinstance(result, BaseException) and not isinstance(
                 result, CancelledError

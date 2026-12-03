@@ -252,6 +252,37 @@ async def test_wait_closed_waits_for_connection_cleanup():
         await asyncio.wait_for(close_task, timeout=1)
 
 
+async def test_wait_closed_propagates_cleanup_failure():
+    """Shielding shutdown must not hide a cleanup failure from the waiter."""
+    started = asyncio.Event()
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    client = WSClient(Mock(), "host", 80, AsyncMock())
+
+    async def failing_cleanup():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closing.set()
+            await release.wait()
+            raise RuntimeError("cleanup failed")
+
+    client.create_background_task(failing_cleanup())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    client.stop()
+    close_task = asyncio.create_task(client.wait_closed())
+    try:
+        await asyncio.wait_for(closing.wait(), timeout=1)
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(RuntimeError, match="cleanup failed"):
+            await asyncio.wait_for(close_task, timeout=1)
+    finally:
+        release.set()
+        await asyncio.gather(close_task, return_exceptions=True)
+
+
 async def test_restart_does_not_deliver_messages_from_stopped_connection(
     aiohttp_server,
 ):

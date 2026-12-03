@@ -42,8 +42,10 @@ the WebSocket connection, and ``close()`` stops it and supersedes outstanding
 retry-enabled commands without waiting for shutdown. Use
 ``await gateway.async_close()`` to wait for WebSocket connection and callback
 tasks to finish. It does not wait for in-flight HTTP requests; the caller must
-manage those before closing the HTTP session. Undelivered WebSocket messages
-are discarded when stopping. Calling
+manage those before closing the HTTP session. Cancelling ``async_close()``
+does not interrupt WebSocket cleanup; call it again to wait for cleanup before
+closing the HTTP session. Undelivered WebSocket messages are discarded when
+stopping. Calling
 ``start()`` again while it is already started does not create another
 connection. The WebSocket port is taken from the gateway configuration
 loaded by ``refresh_state()``, or can be supplied to

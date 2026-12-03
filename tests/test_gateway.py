@@ -3,7 +3,7 @@
 pytest --cov-report term-missing --cov=pydeconz.gateway tests/test_gateway.py
 """
 
-from asyncio import CancelledError, Event, create_task, gather, shield, wait_for
+from asyncio import CancelledError, Event, create_task, gather, shield, sleep, wait_for
 from json import JSONDecodeError
 import logging
 from unittest.mock import AsyncMock, Mock, patch
@@ -228,6 +228,67 @@ async def test_async_close_waits_for_websocket_from_previous_host():
     finally:
         release_first.set()
         await wait_for(close_task, timeout=1)
+
+
+@pytest.mark.parametrize("concurrent_waiter", [False, True])
+async def test_cancelling_async_close_does_not_interrupt_websocket_cleanup(
+    concurrent_waiter,
+):
+    """Cancellation of the waiter must not cancel WebSocket cleanup again."""
+    receiving, closing, release, interrupted = Event(), Event(), Event(), Event()
+
+    class Connection:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            closing.set()
+            try:
+                await release.wait()
+            except CancelledError:
+                interrupted.set()
+                raise
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            receiving.set()
+            await Event().wait()
+            raise StopAsyncIteration
+
+    session = Mock()
+    session.ws_connect.return_value = Connection()
+    gateway = DeconzSession(session, "host", 80, "key")
+    gateway.start(websocketport=443)
+    await wait_for(receiving.wait(), timeout=1)
+    first_close = create_task(gateway.async_close())
+    second_close = None
+    try:
+        await wait_for(closing.wait(), timeout=1)
+        if concurrent_waiter:
+            second_close = create_task(gateway.async_close())
+            await sleep(0)
+        first_close.cancel()
+        with pytest.raises(CancelledError):
+            await first_close
+
+        assert not interrupted.is_set()
+        assert not gateway.websocket.is_closed
+        if second_close is None:
+            second_close = create_task(gateway.async_close())
+        with pytest.raises(TimeoutError):
+            await wait_for(shield(second_close), timeout=0.05)
+        release.set()
+        await wait_for(second_close, timeout=1)
+        assert gateway.websocket.is_closed
+        assert not interrupted.is_set()
+    finally:
+        release.set()
+        if second_close is not None:
+            await wait_for(gather(second_close, return_exceptions=True), timeout=1)
+        await wait_for(gateway.async_close(), timeout=1)
 
 
 async def test_websocket_config_provided_websocket_port(
