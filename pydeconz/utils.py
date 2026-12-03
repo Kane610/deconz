@@ -100,16 +100,22 @@ async def request(
 
     try:
         res = await session(url, **kwargs)
+        try:
+            if res.content_type != "application/json":
+                raise ResponseError(f"Invalid content type: {res.content_type}")
 
-        if res.content_type != "application/json":
-            raise ResponseError(f"Invalid content type: {res.content_type}")
+            response = await res.json()
+            LOGGER.debug("Received utility response")
 
-        response = await res.json()
-        LOGGER.debug("Received utility response")
+            _raise_on_error(response)
 
-        _raise_on_error(response)
-
-        return response
+            return response
+        finally:
+            release = getattr(res, "release", None)
+            if callable(release):
+                release()
+            else:
+                LOGGER.warning("Utility response cannot be released")
 
     except aiohttp.client_exceptions.ClientError as err:
         raise RequestError(f"Error requesting data: {type(err).__name__}") from None
