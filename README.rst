@@ -41,8 +41,11 @@ closing it. ``gateway.connection_config`` contains the connection settings;
 the WebSocket connection, and ``close()`` stops it and supersedes outstanding
 retry-enabled commands without waiting for shutdown. Use
 ``await gateway.async_close()`` to wait for WebSocket connection and callback
-tasks to finish. It does not wait for in-flight HTTP requests; the caller must
-manage those before closing the HTTP session. Cancelling ``async_close()``
+tasks to finish. If one WebSocket cleanup fails, it waits for the other stopped
+connections before raising the error; additional failures are logged. It does
+not wait for in-flight HTTP
+requests; the caller must manage those before closing the HTTP session.
+Cancelling ``async_close()``
 does not interrupt WebSocket cleanup; call it again to wait for cleanup before
 closing the HTTP session. Undelivered WebSocket messages are discarded when
 stopping. Calling

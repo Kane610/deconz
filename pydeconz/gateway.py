@@ -185,12 +185,22 @@ class DeconzSession:
         """Stop the websocket and wait for its tasks to finish."""
         self.close()
         closing = tuple(self._closing_websockets)
-        await gather(*(websocket.wait_closed() for websocket in closing))
+        results = await gather(
+            *(websocket.wait_closed() for websocket in closing),
+            return_exceptions=True,
+        )
         self._closing_websockets = [
             websocket
             for websocket in self._closing_websockets
             if websocket not in closing
         ]
+        errors = [result for result in results if isinstance(result, BaseException)]
+        for error in errors[1:]:
+            LOGGER.error(
+                "Additional WebSocket cleanup failed (%s)", type(error).__name__
+            )
+        if errors:
+            raise errors[0]
 
     async def refresh_state(self) -> None:
         """Read deCONZ parameters."""

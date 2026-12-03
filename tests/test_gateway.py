@@ -230,6 +230,76 @@ async def test_async_close_waits_for_websocket_from_previous_host():
         await wait_for(close_task, timeout=1)
 
 
+async def test_async_close_waits_for_all_websockets_before_raising(
+    deconz_session, mock_wsclient
+):
+    """A failure from one WebSocket must not leave another one shutting down."""
+    first, second = Mock(), Mock()
+    first.is_closed = second.is_closed = False
+    failing_started, slow_started, release_failure, release_slow = (
+        Event(),
+        Event(),
+        Event(),
+        Event(),
+    )
+
+    async def failing_close():
+        failing_started.set()
+        await release_failure.wait()
+        raise RuntimeError("cleanup failed")
+
+    async def slow_close():
+        slow_started.set()
+        await release_slow.wait()
+
+    first.wait_closed = AsyncMock(side_effect=failing_close)
+    second.wait_closed = AsyncMock(side_effect=slow_close)
+    mock_wsclient.side_effect = [first, second]
+    deconz_session.start(websocketport=443)
+    deconz_session.close()
+    deconz_session.host = "new-host"
+    deconz_session.start(websocketport=443)
+
+    close_task = create_task(deconz_session.async_close())
+    try:
+        await wait_for(gather(failing_started.wait(), slow_started.wait()), timeout=1)
+        release_failure.set()
+        with pytest.raises(TimeoutError):
+            await wait_for(shield(close_task), timeout=0.05)
+
+        release_slow.set()
+        with pytest.raises(RuntimeError, match="cleanup failed"):
+            await wait_for(close_task, timeout=1)
+        first.wait_closed.assert_awaited_once()
+        second.wait_closed.assert_awaited_once()
+        assert not deconz_session.session.closed
+    finally:
+        release_failure.set()
+        release_slow.set()
+        await wait_for(gather(close_task, return_exceptions=True), timeout=1)
+
+
+async def test_async_close_logs_additional_websocket_failures(
+    deconz_session, mock_wsclient, caplog
+):
+    """Report multiple cleanup failures without logging exception messages."""
+    first, second = Mock(), Mock()
+    first.is_closed = second.is_closed = False
+    first.wait_closed = AsyncMock(side_effect=ValueError("first"))
+    second.wait_closed = AsyncMock(side_effect=RuntimeError("sensitive-test-detail"))
+    mock_wsclient.side_effect = [first, second]
+    deconz_session.start(websocketport=443)
+    deconz_session.close()
+    deconz_session.start(websocketport=443)
+    caplog.set_level(logging.ERROR, logger="pydeconz.gateway")
+
+    with pytest.raises(ValueError, match="first"):
+        await deconz_session.async_close()
+
+    assert "Additional WebSocket cleanup failed (RuntimeError)" in caplog.text
+    assert "sensitive-test-detail" not in caplog.text
+
+
 @pytest.mark.parametrize("concurrent_waiter", [False, True])
 async def test_cancelling_async_close_does_not_interrupt_websocket_cleanup(
     concurrent_waiter,
