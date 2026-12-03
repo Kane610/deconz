@@ -272,6 +272,20 @@ class DeconzSession:
         )
         return response
 
+    async def request_checked(
+        self,
+        method: str,
+        path: str,
+        json: dict[str, Any] | None = None,
+    ) -> Any:
+        """Request data and raise on HTTP or deCONZ errors without retrying."""
+        return await self._connectivity.request(
+            method,
+            url=f"http://{self.host}:{self.port}/api/{self.api_key}{path}",
+            json=json,
+            checked=True,
+        )
+
     async def _request(
         self,
         method: str,

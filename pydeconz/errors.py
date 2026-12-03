@@ -45,6 +45,16 @@ class ResponseError(pydeconzException):
     """Invalid response."""
 
 
+class CheckedResponseError(ResponseError):
+    """A checked request failed; parsed response data may include partial results."""
+
+    def __init__(self, status: int, response: Any, reason: str) -> None:
+        """Store the HTTP status and parsed response without exposing it in the message."""
+        self.status = status
+        self.response = response
+        super().__init__(f"Checked request failed (HTTP {status}): {reason}")
+
+
 class Unauthorized(pydeconzException):
     """Authorization failed."""
 
@@ -86,3 +96,13 @@ def _raise_on_error(data: list[dict[str, Any]] | dict[str, Any]) -> None:
 
     if isinstance(data, dict) and "error" in data:
         raise_error(data["error"])
+
+
+def _raise_on_checked_error(status: int, data: Any) -> None:
+    """Check HTTP status and every top-level deCONZ result."""
+    if not 200 <= status < 300:
+        raise CheckedResponseError(status, data, "unsuccessful HTTP status")
+
+    results = data if isinstance(data, list) else [data]
+    if any(isinstance(result, dict) and "error" in result for result in results):
+        raise CheckedResponseError(status, data, "deCONZ error result")

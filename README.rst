@@ -76,6 +76,16 @@ busy, it is not retried. A request already sent to the gateway cannot be
 undone. Superseded calls currently return an empty dictionary rather than a
 gateway response. Calls to ``request()`` do not supersede retries.
 
+For opt-in response checking, use ``await gateway.request_checked(method,
+path, json)``. It checks the HTTP status and every top-level deCONZ result,
+and does not retry. HTTP errors, deCONZ error results, and non-JSON or invalid
+JSON responses raise ``CheckedResponseError``. Its ``status`` is the HTTP
+status and ``response`` contains the parsed response, or ``None`` if it could
+not be parsed. The response can contain sensitive data. A response containing
+both success and error results indicates a partial operation; inspect it
+before deciding whether to retry. Existing ``request()`` and resource command
+methods keep their previous response handling.
+
 **Acknowledgements**
  * Mattias Flodins custom deCONZ component was a great source of inspiration.
  * Maija Vilkina and her blog `Snillevilla`_ has been a huge help in getting deCONZ up and running.

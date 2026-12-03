@@ -4,6 +4,7 @@ pytest --cov-report term-missing --cov=pydeconz.gateway tests/test_gateway.py
 """
 
 from asyncio import CancelledError, Event, create_task, gather, shield, wait_for
+from json import JSONDecodeError
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -13,6 +14,7 @@ import pytest
 from pydeconz import (
     ERRORS,
     BridgeBusy,
+    CheckedResponseError,
     DeconzSession,
     RequestError,
     ResponseError,
@@ -400,6 +402,134 @@ async def test_command_returns_gateway_response(mock_aioresponse, deconz_session
     )
 
     assert await deconz_session.lights.lights.set_state("1", on=True) == response
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        [
+            {"success": {"on": True}},
+            {"error": {"type": 7, "description": "response-secret"}},
+        ],
+        [{"error": {"type": 7}}, {"success": {"on": True}}],
+        {"error": {}},
+    ],
+)
+async def test_checked_request_exposes_all_results(
+    mock_aioresponse, deconz_session, response, caplog
+):
+    """Expose the full response when any result reports an error."""
+    url = "http://host:80/api/apikey/lights/1/state"
+    mock_aioresponse.put(url, payload=response)
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(CheckedResponseError) as error:
+        await deconz_session.request_checked("put", "/lights/1/state", {"on": True})
+
+    assert error.value.status == 200
+    assert error.value.response == response
+    assert "apikey" not in str(error.value)
+    assert "response-secret" not in str(error.value)
+    assert "apikey" not in caplog.text
+    assert "response-secret" not in caplog.text
+    assert sum(len(calls) for calls in mock_aioresponse.requests.values()) == 1
+
+
+async def test_checked_request_preserves_successful_response(
+    mock_aioresponse, deconz_session
+):
+    """Return successful command data unchanged."""
+    response = [{"success": {"/lights/1/state/on": True}}]
+    mock_aioresponse.put(
+        "http://host:80/api/apikey/lights/1/state",
+        status=201,
+        payload=response,
+    )
+
+    assert (
+        await deconz_session.request_checked("put", "/lights/1/state", {"on": True})
+        == response
+    )
+
+
+async def test_checked_request_reports_http_error(mock_aioresponse, deconz_session):
+    """Expose status and parsed payload for an unsuccessful HTTP response."""
+    response = {"message": "gateway-secret"}
+    mock_aioresponse.get(
+        "http://host:80/api/apikey/status", status=503, payload=response
+    )
+
+    with pytest.raises(CheckedResponseError) as error:
+        await deconz_session.request_checked("get", "/status")
+
+    assert error.value.status == 503
+    assert error.value.response == response
+    assert "gateway-secret" not in str(error.value)
+
+
+async def test_checked_request_propagates_transport_failure(deconz_session):
+    """Keep connection failures sanitized and distinct from response failures."""
+    with (
+        patch.object(
+            deconz_session.session,
+            "request",
+            side_effect=aiohttp.ClientError("http://host:80/api/apikey"),
+        ),
+        pytest.raises(RequestError) as error,
+    ):
+        await deconz_session.request_checked("get", "")
+    assert "apikey" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "content_type", "body"),
+    [
+        (503, "text/plain", "unavailable"),
+        (200, "text/plain", "not-json"),
+        (200, "application/json", "{"),
+    ],
+)
+async def test_checked_request_reports_unparseable_response(
+    mock_aioresponse, deconz_session, status, content_type, body
+):
+    """Report status without exposing unparseable response contents."""
+    mock_aioresponse.get(
+        "http://host:80/api/apikey/status",
+        status=status,
+        content_type=content_type,
+        body=body,
+    )
+
+    with pytest.raises(CheckedResponseError) as error:
+        await deconz_session.request_checked("get", "/status")
+
+    assert error.value.status == status
+    assert error.value.response is None
+    assert body not in str(error.value)
+
+
+async def test_legacy_request_preserves_unchecked_results(
+    mock_aioresponse, deconz_session
+):
+    """Keep the original response semantics for existing consumers."""
+    response = [{"success": {"on": True}}, {"error": {"type": 7}}]
+    mock_aioresponse.put(
+        "http://host:80/api/apikey/lights/1/state", status=503, payload=response
+    )
+
+    assert await deconz_session.request("put", "/lights/1/state") == response
+
+
+async def test_legacy_request_preserves_invalid_json_error(
+    mock_aioresponse, deconz_session
+):
+    """Keep the original invalid-JSON exception for existing requests."""
+    mock_aioresponse.get(
+        "http://host:80/api/apikey/status", content_type="application/json", body="{"
+    )
+
+    with pytest.raises(JSONDecodeError):
+        await deconz_session.request("get", "/status")
 
 
 async def test_request_logs_do_not_include_credentials(
