@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import (
     Callable,
     ItemsView,
@@ -92,10 +93,48 @@ class SubscriptionHandler:
         return unsubscribe
 
 
-class APIHandler(SubscriptionHandler, Generic[DataResource]):  # noqa: UP046
+class _ResourceEventHandler(ABC):
+    """Route resource snapshots and events to a handler."""
+
+    gateway: DeconzSession
+    resource_group: ResourceGroup
+
+    @abstractmethod
+    def __iter__(self) -> Iterator[str]:
+        """Iterate over known resource IDs."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def process_item(self, id: str, raw: dict[str, Any]) -> None:
+        """Process a single resource."""
+        raise NotImplementedError
+
+    def _event_subscribe(self) -> None:
+        """Subscribe to resource events."""
+        self.gateway.events.subscribe(
+            self.process_event,
+            event_filter=(EventType.ADDED, EventType.CHANGED),
+            resource_filter=self.resource_group,
+        )
+
+    def process_raw(self, raw: dict[str, dict[str, Any]]) -> None:
+        """Process full data."""
+        for id, raw_item in raw.items():
+            self.process_item(id, raw_item)
+
+    def process_event(self, event: Event) -> None:
+        """Process event."""
+        if event.type == EventType.CHANGED and event.id in self:
+            self.process_item(event.id, event.changed_data)
+            return
+
+        if event.type == EventType.ADDED and event.id not in self:
+            self.process_item(event.id, event.added_data)
+
+
+class APIHandler(SubscriptionHandler, _ResourceEventHandler, Generic[DataResource]):  # noqa: UP046
     """Base class for a map of API Items."""
 
-    resource_group: ResourceGroup
     resource_type = ResourceType.UNKNOWN
     resource_types: set[ResourceType] | None = None
     item_cls: type[DataResource]
@@ -114,32 +153,10 @@ class APIHandler(SubscriptionHandler, Generic[DataResource]):  # noqa: UP046
         if not grouped:
             self._event_subscribe()
 
-    def _event_subscribe(self) -> None:
-        """Post initialization method."""
-        self.gateway.events.subscribe(
-            self.process_event,
-            event_filter=(EventType.ADDED, EventType.CHANGED),
-            resource_filter=self.resource_group,
-        )
-
     async def update(self) -> None:
         """Refresh data."""
         raw = await self.gateway.request("get", f"/{self.resource_group}")
         self.process_raw(raw)
-
-    def process_raw(self, raw: dict[str, dict[str, Any]]) -> None:
-        """Process full data."""
-        for id, raw_item in raw.items():
-            self.process_item(id, raw_item)
-
-    def process_event(self, event: Event) -> None:
-        """Process event."""
-        if event.type == EventType.CHANGED and event.id in self:
-            self.process_item(event.id, event.changed_data)
-            return
-
-        if event.type == EventType.ADDED and event.id not in self:
-            self.process_item(event.id, event.added_data)
 
     def process_item(self, id: str, raw: dict[str, Any]) -> None:
         """Process data."""
@@ -179,10 +196,8 @@ class APIHandler(SubscriptionHandler, Generic[DataResource]):  # noqa: UP046
         return iter(self._items)
 
 
-class GroupedAPIHandler(Generic[DataResource]):  # noqa: UP046
+class GroupedAPIHandler(_ResourceEventHandler, Generic[DataResource]):  # noqa: UP046
     """Represent a group of deCONZ API items."""
-
-    resource_group: ResourceGroup
 
     def __init__(
         self, gateway: DeconzSession, handlers: list[APIHandler[DataResource]]
@@ -199,27 +214,6 @@ class GroupedAPIHandler(Generic[DataResource]):  # noqa: UP046
         }
 
         self._event_subscribe()
-
-    def _event_subscribe(self) -> None:
-        """Post initialization method."""
-        self.gateway.events.subscribe(
-            self.process_event,
-            event_filter=(EventType.ADDED, EventType.CHANGED),
-            resource_filter=self.resource_group,
-        )
-
-    def process_raw(self, raw: dict[str, dict[str, Any]]) -> None:
-        """Process full data."""
-        for id, raw_item in raw.items():
-            self.process_item(id, raw_item)
-
-    def process_event(self, event: Event) -> None:
-        """Process event."""
-        if event.type == EventType.CHANGED and event.id in self:
-            self.process_item(event.id, event.changed_data)
-
-        elif event.type == EventType.ADDED and event.id not in self:
-            self.process_item(event.id, event.added_data)
 
     def process_item(self, id: str, raw: dict[str, Any]) -> None:
         """Process item data."""
