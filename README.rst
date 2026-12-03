@@ -57,6 +57,10 @@ event unsubscribe functions may be called more than once. Each
 subscription can be removed independently, even when the same callback was
 registered multiple times. Event delivery uses the subscriptions present
 when dispatch starts, so changes during a callback apply to the next event.
+Exceptions from individual resource callbacks are logged and do not prevent
+later resource callbacks or handler notifications. Logs include the exception
+type but not its message, which might contain sensitive data. Handler and
+event subscription exceptions still propagate and stop their dispatch.
 Updates merge partial data into the mutable ``raw`` mapping and set
 ``changed_keys`` to the top-level keys and their immediate dictionary keys,
 even when a nested section is new; those keys do not necessarily have new

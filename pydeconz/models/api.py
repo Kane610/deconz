@@ -87,4 +87,11 @@ class APIItem:
         self.changed_keys = changed_keys
 
         for callback in self._callbacks + self._subscribers:
-            callback()
+            try:
+                callback()
+            except Exception as err:
+                LOGGER.error(
+                    "Resource callback failed for %s (%s)",
+                    self.resource_id,
+                    type(err).__name__,
+                )

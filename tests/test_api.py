@@ -3,6 +3,8 @@
 pytest --cov-report term-missing --cov=pydeconz.api tests/test_api.py
 """
 
+from asyncio import CancelledError
+import logging
 from unittest.mock import Mock, call
 
 import pytest
@@ -27,6 +29,79 @@ def test_resource_update_reports_keys_for_new_nested_data(initial):
     assert item.raw["state"] == {"on": True, "reachable": True}
     assert item.changed_keys == {"state", "on", "reachable"}
     callback.assert_called_once_with()
+
+
+@pytest.mark.parametrize("subscription_method", ["register_callback", "subscribe"])
+def test_resource_callback_failure_does_not_skip_other_callbacks(
+    subscription_method, caplog
+):
+    """Log a failing callback and deliver the update to later callbacks."""
+    item = APIItem("1", {"state": {"on": False}})
+    calls = []
+
+    def failing_callback():
+        calls.append("failing")
+        raise RuntimeError("sensitive-test-detail")
+
+    def later_callback():
+        calls.append(("later", item.raw["state"]["on"], item.changed_keys.copy()))
+
+    subscribe = getattr(item, subscription_method)
+    subscribe(failing_callback)
+    subscribe(later_callback)
+    caplog.set_level(logging.ERROR, logger="pydeconz.models.api")
+
+    item.update({"state": {"on": True}})
+    item.update({"state": {"on": False}})
+
+    assert calls == [
+        "failing",
+        ("later", True, {"state", "on"}),
+        "failing",
+        ("later", False, {"state", "on"}),
+    ]
+    assert len(caplog.records) == 2
+    assert all("RuntimeError" in record.message for record in caplog.records)
+    assert all(
+        "Resource callback failed" in record.message for record in caplog.records
+    )
+    assert "sensitive-test-detail" not in caplog.text
+
+
+def test_resource_callback_does_not_suppress_cancellation():
+    """Do not treat cancellation as an ordinary callback error."""
+    item = APIItem("1", {})
+    item.register_callback(Mock(side_effect=CancelledError))
+
+    with pytest.raises(CancelledError):
+        item.update({"state": {"on": True}})
+
+
+async def test_resource_callback_failure_does_not_block_handler_notification(
+    deconz_refresh_state, mock_websocket_event, caplog
+):
+    """Notify handler subscribers even when an individual resource callback fails."""
+    session = await deconz_refresh_state(lights={"1": {"type": "On/Off light"}})
+    light = session.lights["1"]
+    light.register_callback(Mock(side_effect=RuntimeError("callback failed")))
+    handler_callback = Mock()
+    session.lights.subscribe(handler_callback)
+    caplog.set_level(logging.ERROR, logger="pydeconz.models.api")
+
+    await mock_websocket_event(
+        resource=ResourceGroup.LIGHT,
+        id="1",
+        unique_id="1",
+        data={"state": {"on": True}},
+    )
+
+    assert light.raw["state"]["on"] is True
+    handler_callback.assert_called_once_with(EventType.CHANGED, "1")
+    records = [
+        record for record in caplog.records if record.name == "pydeconz.models.api"
+    ]
+    assert len(records) == 1
+    assert "RuntimeError" in records[0].message
 
 
 def test_handler_releases_empty_id_filters():
