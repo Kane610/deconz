@@ -9,8 +9,10 @@ import logging
 from unittest.mock import Mock, call
 import weakref
 
+import aiohttp
 import pytest
 
+from pydeconz import DeconzSession
 from pydeconz.interfaces.api_handlers import ID_FILTER_ALL, SubscriptionHandler
 from pydeconz.interfaces.events import EventType
 from pydeconz.models import ResourceGroup
@@ -176,6 +178,56 @@ def test_handler_releases_empty_id_filters():
     first.assert_called_once_with(EventType.CHANGED, "1")
     unsubscribe_again()
     assert handler._subscribers == {ID_FILTER_ALL: []}
+
+
+@pytest.mark.parametrize("id_filter", [None, ("1", "2"), ("1", "1")])
+def test_handler_unsubscribe_releases_handler_and_callback(id_filter):
+    """A retained unsubscribe function must not retain an inactive subscription."""
+
+    class Subscriber:
+        def callback(self, event, resource_id):
+            pass
+
+    handler = SubscriptionHandler()
+    subscriber = Subscriber()
+    handler_ref = weakref.ref(handler)
+    subscriber_ref = weakref.ref(subscriber)
+    unsubscribe = handler.subscribe(subscriber.callback, id_filter=id_filter)
+    del handler, subscriber
+    gc.collect()
+
+    assert handler_ref() is not None
+    assert subscriber_ref() is not None
+    unsubscribe()
+    gc.collect()
+    assert handler_ref() is None
+    assert subscriber_ref() is None
+    unsubscribe()
+
+
+async def test_gateway_unsubscribe_releases_gateway_and_callback():
+    """A retained grouped unsubscribe handle must release the gateway."""
+
+    class Subscriber:
+        def callback(self, event, resource_id):
+            pass
+
+    async with aiohttp.ClientSession() as session:
+        gateway = DeconzSession(session, "host", 80, "key")
+        subscriber = Subscriber()
+        gateway_ref = weakref.ref(gateway)
+        subscriber_ref = weakref.ref(subscriber)
+        unsubscribe = gateway.subscribe(subscriber.callback)
+        del gateway, subscriber
+        gc.collect()
+
+        assert gateway_ref() is not None
+        assert subscriber_ref() is not None
+        unsubscribe()
+        gc.collect()
+        assert gateway_ref() is None
+        assert subscriber_ref() is None
+        unsubscribe()
 
 
 def test_handler_releases_filters_during_dispatch():

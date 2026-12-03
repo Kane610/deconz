@@ -75,20 +75,23 @@ class SubscriptionHandler:
                 self._subscribers[id] = []
             self._subscribers[id].append(subscription)
 
-        subscribed = True
+        registration: (
+            tuple[SubscriptionHandler, SubscriptionType, tuple[str, ...]] | None
+        ) = (self, subscription, _id_filter)
 
         def unsubscribe() -> None:
-            nonlocal subscribed
-            if not subscribed:
+            nonlocal registration
+            if registration is None:
                 return
-            subscribed = False
-            for id in _id_filter:
-                if id not in self._subscribers:
+            handler, registered_subscription, ids = registration
+            registration = None
+            for id in ids:
+                if id not in handler._subscribers:
                     continue
-                if subscription in self._subscribers[id]:
-                    self._subscribers[id].remove(subscription)
-                    if id != ID_FILTER_ALL and not self._subscribers[id]:
-                        del self._subscribers[id]
+                if registered_subscription in handler._subscribers[id]:
+                    handler._subscribers[id].remove(registered_subscription)
+                    if id != ID_FILTER_ALL and not handler._subscribers[id]:
+                        del handler._subscribers[id]
 
         return unsubscribe
 
