@@ -2,6 +2,7 @@
 
 from asyncio import CancelledError, Task, create_task, current_task, gather, sleep
 from collections.abc import Callable
+from dataclasses import dataclass
 import logging
 from typing import Any
 
@@ -30,6 +31,14 @@ from .websocket import Signal, State, WSClient
 LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(slots=True)
+class _PendingRetry:
+    """Track whether a pending retry was superseded."""
+
+    task: Task[None]
+    superseded: bool = False
+
+
 class DeconzSession:
     """deCONZ representation that handles lights, groups, scenes and sensors."""
 
@@ -45,7 +54,7 @@ class DeconzSession:
         self._connection_config = ConnectionConfiguration(session, host, port, api_key)
         self._connectivity = Connectivity(self.connection_config)
 
-        self._sleep_tasks: dict[str, Task[None]] = {}
+        self._sleep_tasks: dict[str, _PendingRetry] = {}
 
         self.connection_status_callback = connection_status
 
@@ -208,8 +217,9 @@ class DeconzSession:
         tries: int = 0,
     ) -> dict[str, Any]:
         """Make a request to the API, retry on BridgeBusy error."""
-        if sleep_task := self._sleep_tasks.pop(path, None):
-            sleep_task.cancel()
+        if pending := self._sleep_tasks.pop(path, None):
+            pending.superseded = True
+            pending.task.cancel()
 
         try:
             return await self.request(method, path, json)
@@ -218,17 +228,22 @@ class DeconzSession:
             LOGGER.debug("Bridge is busy, schedule retry for %s", path)
 
             if (tries := tries + 1) < 3:
-                self._sleep_tasks[path] = sleep_task = create_task(sleep(2 ** (tries)))
+                self._sleep_tasks[path] = pending = _PendingRetry(
+                    create_task(sleep(2 ** (tries)))
+                )
                 task = current_task()
                 cancellation_count = task.cancelling() if task is not None else 0
 
                 try:
-                    await sleep_task
+                    await pending.task
                 except CancelledError:
-                    if self._sleep_tasks.get(path) is sleep_task:
+                    if self._sleep_tasks.get(path) is pending:
                         self._sleep_tasks.pop(path)
                     if task is not None and task.cancelling() > cancellation_count:
                         raise
+                    return {}
+
+                if pending.superseded:
                     return {}
 
                 return await self.request_with_retry(method, path, json, tries)

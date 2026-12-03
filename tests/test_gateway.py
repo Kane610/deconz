@@ -840,6 +840,39 @@ async def test_cancelling_caller_during_retry_propagates(deconz_session):
     assert not deconz_session._sleep_tasks
 
 
+async def test_new_request_supersedes_completed_retry_timer(deconz_session):
+    """Do not retry stale commands when their timer finished before resumption."""
+    path = "/lights/1/state"
+    calls = []
+    newer = None
+
+    async def request(method, path, json):
+        calls.append(json["command"])
+        if json["command"] == "older" and calls.count("older") == 1:
+            raise BridgeBusy
+        return {"result": json["command"]}
+
+    async def retry_sleep(delay):
+        nonlocal newer
+        newer = create_task(
+            deconz_session.request_with_retry("put", path, {"command": "newer"})
+        )
+
+    with (
+        patch.object(deconz_session, "request", side_effect=request),
+        patch("pydeconz.gateway.sleep", side_effect=retry_sleep),
+    ):
+        result = await deconz_session.request_with_retry(
+            "put", path, {"command": "older"}
+        )
+        assert newer is not None
+        assert await newer == {"result": "newer"}
+
+    assert result == {}
+    assert calls == ["older", "newer"]
+    assert not deconz_session._sleep_tasks
+
+
 async def test_exhausted_request_does_not_untrack_another_retry(deconz_session):
     """Keep a later pending retry cancellable when an older request exhausts."""
     older_started = Event()
