@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
-SubscriptionType = Callable[..., None]
+SubscriptionType = Callable[[], None]
 UnsubscribeType = Callable[[], None]
 
 
@@ -36,7 +36,7 @@ class APIItem:
         return f"/{self.resource_group}/{self.resource_id}"
 
     def register_callback(self, callback: SubscriptionType) -> None:
-        """Register callback for signalling."""
+        """Register a synchronous callback invoked without arguments."""
         self._callbacks.append(callback)
 
     def remove_callback(self, callback: SubscriptionType) -> None:
@@ -45,9 +45,9 @@ class APIItem:
             self._callbacks.remove(callback)
 
     def subscribe(self, callback: SubscriptionType) -> UnsubscribeType:
-        """Subscribe to events.
+        """Subscribe a synchronous callback invoked without arguments.
 
-        Return function to unsubscribe.
+        Return a function to unsubscribe.
         """
 
         def notify() -> None:
