@@ -3,7 +3,10 @@
 pytest --cov-report term-missing --cov=pydeconz.interfaces.events tests/test_events.py
 """
 
+import gc
+import logging
 from unittest.mock import Mock
+import weakref
 
 import pytest
 
@@ -51,6 +54,104 @@ async def test_event_handler(event_filter, resource_filter, expected):
 
     unsubscribe_callback()
     assert len(event_handler._subscribers) == 0
+
+
+async def test_subscriber_can_unsubscribe_during_dispatch():
+    """Unsubscribing during dispatch must not skip the following subscriber."""
+    event_handler = EventHandler(gateway=Mock())
+    second = Mock()
+
+    def first(event):
+        unsubscribe()
+
+    unsubscribe = event_handler.subscribe(first)
+    event_handler.subscribe(second)
+    event_handler.handler(RAW_EVENT)
+    event_handler.handler(RAW_EVENT)
+
+    assert second.call_count == 2
+
+
+async def test_event_unsubscribe_preserves_identical_subscription():
+    """Repeatedly unsubscribing must not remove a separate subscription."""
+    event_handler = EventHandler(gateway=Mock())
+    callback = Mock()
+    unsubscribe_first = event_handler.subscribe(callback)
+    unsubscribe_second = event_handler.subscribe(callback)
+
+    unsubscribe_first()
+    unsubscribe_first()
+    event_handler.handler(RAW_EVENT)
+
+    callback.assert_called_once()
+    unsubscribe_second()
+
+
+def test_event_unsubscribe_releases_handler_and_callback():
+    """A retained unsubscribe function must not retain an inactive subscription."""
+
+    class Subscriber:
+        def callback(self, event):
+            pass
+
+    handler = EventHandler(gateway=Mock())
+    subscriber = Subscriber()
+    handler_ref = weakref.ref(handler)
+    subscriber_ref = weakref.ref(subscriber)
+    unsubscribe = handler.subscribe(subscriber.callback)
+    del handler, subscriber
+    gc.collect()
+
+    assert handler_ref() is not None
+    assert subscriber_ref() is not None
+    unsubscribe()
+    gc.collect()
+    assert handler_ref() is None
+    assert subscriber_ref() is None
+    unsubscribe()
+
+
+async def test_event_unsubscribe_removes_the_correct_registration():
+    """Unsubscribing a later duplicate must preserve event callback ordering."""
+    event_handler = EventHandler(gateway=Mock())
+    calls = []
+
+    def repeated(event):
+        calls.append("repeated")
+
+    def middle(event):
+        calls.append("middle")
+
+    unsubscribe_first = event_handler.subscribe(repeated)
+    event_handler.subscribe(middle)
+    unsubscribe_last = event_handler.subscribe(repeated)
+    unsubscribe_last()
+    event_handler.handler(RAW_EVENT)
+
+    assert calls == ["repeated", "middle"]
+    unsubscribe_first()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"id": "1", "r": "future-resource", "e": "changed"},
+        {"id": "1", "r": "lights", "e": "future-event"},
+    ],
+)
+async def test_unknown_events_do_not_block_later_events(raw, caplog):
+    """Log unknown event types and continue processing supported events."""
+    event_handler = EventHandler(gateway=Mock())
+    callback = Mock()
+    event_handler.subscribe(callback)
+    caplog.set_level(logging.WARNING)
+
+    event_handler.handler(raw)
+    callback.assert_not_called()
+    event_handler.handler(RAW_EVENT)
+
+    callback.assert_called_once()
+    assert "unsupported deCONZ event" in caplog.text
 
 
 EVENT_ADDED_DATA = [

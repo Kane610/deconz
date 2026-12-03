@@ -6,7 +6,12 @@ from typing import Any, Final, TypedDict
 
 import aiohttp
 
-from .errors import RequestError, ResponseError, raise_error
+from .errors import (
+    RequestError,
+    ResponseError,
+    _raise_on_error,
+    raise_error as raise_error,  # noqa: PLC0414
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -29,9 +34,8 @@ async def delete_api_key(
     """Delete API key from deCONZ."""
     url = f"http://{host}:{port}/api/{api_key}/config/whitelist/{api_key}"
 
-    response = await request(session.delete, url)
-
-    LOGGER.info(response)
+    await request(session.delete, url)
+    LOGGER.info("API key deletion request completed")
 
 
 async def delete_all_keys(
@@ -39,13 +43,15 @@ async def delete_all_keys(
     host: str,
     port: int,
     api_key: str,
-    api_keys: list[str] = [],
+    api_keys: list[str] | None = None,
 ) -> None:
-    """Delete all API keys except for the ones provided to the method."""
+    """Delete other keys, appending the current key to a supplied keep list."""
     url = f"http://{host}:{port}/api/{api_key}/config"
 
     response = await request(session.get, url)
 
+    if api_keys is None:
+        api_keys = []
     api_keys.append(api_key)
     for key in response["whitelist"]:
         if key not in api_keys:
@@ -90,32 +96,29 @@ async def request(
     **kwargs: Any,
 ) -> Any:
     """Do a web request and manage response."""
-    LOGGER.debug("Sending %s to %s", kwargs, url)
+    LOGGER.debug("Sending utility request")
 
     try:
         res = await session(url, **kwargs)
+        try:
+            if res.content_type != "application/json":
+                raise ResponseError(f"Invalid content type: {res.content_type}")
 
-        if res.content_type != "application/json":
-            raise ResponseError(f"Invalid content type: {res.content_type}")
+            response = await res.json()
+            LOGGER.debug("Received utility response")
 
-        response = await res.json()
-        LOGGER.debug("HTTP request response: %s", response)
+            _raise_on_error(response)
 
-        _raise_on_error(response)
-
-        return response
+            return response
+        finally:
+            release = getattr(res, "release", None)
+            if callable(release):
+                release()
+            else:
+                LOGGER.warning("Utility response cannot be released")
 
     except aiohttp.client_exceptions.ClientError as err:
-        raise RequestError(f"Error requesting data from {url}: {err}") from None
-
-
-def _raise_on_error(data: list[dict[str, Any]] | dict[str, Any]) -> None:
-    """Check response for error message."""
-    if isinstance(data, list) and data:
-        data = data[0]
-
-    if isinstance(data, dict) and "error" in data:
-        raise_error(data["error"])
+        raise RequestError(f"Error requesting data: {type(err).__name__}") from None
 
 
 def normalize_bridge_id(bridge_id: str) -> str:

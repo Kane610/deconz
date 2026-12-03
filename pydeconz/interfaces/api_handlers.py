@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import (
     Callable,
     ItemsView,
@@ -26,40 +27,102 @@ UnsubscribeType = Callable[[], None]
 ID_FILTER_ALL = "*"
 
 
-class APIHandler(Generic[DataResource]):  # noqa: UP046
-    """Base class for a map of API Items."""
+class SubscriptionHandler:
+    """Manage resource subscriptions and notifications."""
 
-    resource_group: ResourceGroup
-    resource_type = ResourceType.UNKNOWN
-    resource_types: set[ResourceType] | None = None
-    item_cls: type[DataResource]
-
-    def __init__(self, gateway: DeconzSession, grouped: bool = False) -> None:
-        """Initialize API handler."""
-        self.gateway = gateway
-        self._items: dict[str, DataResource] = {}
+    def __init__(self) -> None:
+        """Initialize subscriptions."""
         self._subscribers: dict[str, list[SubscriptionType]] = {ID_FILTER_ALL: []}
 
-        self.path = f"/{self.resource_group}"
+    def signal_subscribers(self, event: EventType, id: str) -> None:
+        """Notify subscribers of a resource event."""
+        subscribers: list[SubscriptionType] = (
+            self._subscribers.get(id, []) + self._subscribers[ID_FILTER_ALL]
+        )
+        notified: set[CallbackType] = set()
+        for callback, event_filter in subscribers:
+            if callback in notified or (
+                event_filter is not None and event not in event_filter
+            ):
+                continue
+            notified.add(callback)
+            callback(event, id)
 
-        if self.resource_types is None:
-            self.resource_types = {self.resource_type}
+    def subscribe(
+        self,
+        callback: CallbackType,
+        event_filter: tuple[EventType, ...] | EventType | None = None,
+        id_filter: tuple[str, ...] | str | None = None,
+    ) -> UnsubscribeType:
+        """Subscribe to events.
 
-        if not grouped:
-            self._event_subscribe()
+        "callback" - callback function to call when on event.
+        Return function to unsubscribe.
+        """
+        if isinstance(event_filter, EventType):
+            event_filter = (event_filter,)
+
+        _id_filter: tuple[str, ...]
+        if id_filter is None:
+            _id_filter = (ID_FILTER_ALL,)
+        elif isinstance(id_filter, str):
+            _id_filter = (id_filter,)
+        else:
+            _id_filter = id_filter
+
+        def notify(event: EventType, id: str) -> None:
+            callback(event, id)
+
+        subscription = (notify, event_filter)
+        for id in _id_filter:
+            if id not in self._subscribers:
+                self._subscribers[id] = []
+            self._subscribers[id].append(subscription)
+
+        registration: (
+            tuple[SubscriptionHandler, SubscriptionType, tuple[str, ...]] | None
+        ) = (self, subscription, _id_filter)
+
+        def unsubscribe() -> None:
+            nonlocal registration
+            if registration is None:
+                return
+            handler, registered_subscription, ids = registration
+            registration = None
+            for id in ids:
+                if id not in handler._subscribers:
+                    continue
+                if registered_subscription in handler._subscribers[id]:
+                    handler._subscribers[id].remove(registered_subscription)
+                    if id != ID_FILTER_ALL and not handler._subscribers[id]:
+                        del handler._subscribers[id]
+
+        return unsubscribe
+
+
+class _ResourceEventHandler(ABC):
+    """Route resource snapshots and events to a handler."""
+
+    gateway: DeconzSession
+    resource_group: ResourceGroup
+
+    @abstractmethod
+    def __iter__(self) -> Iterator[str]:
+        """Iterate over known resource IDs."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def process_item(self, id: str, raw: dict[str, Any]) -> None:
+        """Process a single resource."""
+        raise NotImplementedError
 
     def _event_subscribe(self) -> None:
-        """Post initialization method."""
+        """Subscribe to resource events."""
         self.gateway.events.subscribe(
             self.process_event,
             event_filter=(EventType.ADDED, EventType.CHANGED),
             resource_filter=self.resource_group,
         )
-
-    async def update(self) -> None:
-        """Refresh data."""
-        raw = await self.gateway.request("get", f"/{self.resource_group}")
-        self.process_raw(raw)
 
     def process_raw(self, raw: dict[str, dict[str, Any]]) -> None:
         """Process full data."""
@@ -75,6 +138,33 @@ class APIHandler(Generic[DataResource]):  # noqa: UP046
         if event.type == EventType.ADDED and event.id not in self:
             self.process_item(event.id, event.added_data)
 
+
+class APIHandler(SubscriptionHandler, _ResourceEventHandler, Generic[DataResource]):  # noqa: UP046
+    """Base class for a map of API Items."""
+
+    resource_type = ResourceType.UNKNOWN
+    resource_types: set[ResourceType] | None = None
+    item_cls: type[DataResource]
+
+    def __init__(self, gateway: DeconzSession, grouped: bool = False) -> None:
+        """Initialize API handler."""
+        super().__init__()
+        self.gateway = gateway
+        self._items: dict[str, DataResource] = {}
+
+        self.path = f"/{self.resource_group}"
+
+        if self.resource_types is None:
+            self.resource_types = {self.resource_type}
+
+        if not grouped:
+            self._event_subscribe()
+
+    async def update(self) -> None:
+        """Refresh data."""
+        raw = await self.gateway.request("get", f"/{self.resource_group}")
+        self.process_raw(raw)
+
     def process_item(self, id: str, raw: dict[str, Any]) -> None:
         """Process data."""
         if id in self._items:
@@ -86,47 +176,7 @@ class APIHandler(Generic[DataResource]):  # noqa: UP046
             self._items[id] = self.item_cls(id, raw)
             event = EventType.ADDED
 
-        subscribers: list[SubscriptionType] = (
-            self._subscribers.get(id, []) + self._subscribers[ID_FILTER_ALL]
-        )
-        for callback, event_filter in subscribers:
-            if event_filter is not None and event not in event_filter:
-                continue
-            callback(event, id)
-
-    def subscribe(
-        self,
-        callback: CallbackType,
-        event_filter: tuple[EventType, ...] | EventType | None = None,
-        id_filter: tuple[str] | str | None = None,
-    ) -> UnsubscribeType:
-        """Subscribe to events.
-
-        "callback" - callback function to call when on event.
-        Return function to unsubscribe.
-        """
-        if isinstance(event_filter, EventType):
-            event_filter = (event_filter,)
-
-        _id_filter: tuple[str]
-        if id_filter is None:
-            _id_filter = (ID_FILTER_ALL,)
-        elif isinstance(id_filter, str):
-            _id_filter = (id_filter,)
-
-        subscription = (callback, event_filter)
-        for id in _id_filter:
-            if id not in self._subscribers:
-                self._subscribers[id] = []
-            self._subscribers[id].append(subscription)
-
-        def unsubscribe() -> None:
-            for id in _id_filter:
-                if id not in self._subscribers:
-                    continue
-                self._subscribers[id].remove(subscription)
-
-        return unsubscribe
+        self.signal_subscribers(event, id)
 
     def items(self) -> ItemsView[str, DataResource]:
         """Return dictionary of IDs and API items."""
@@ -153,10 +203,8 @@ class APIHandler(Generic[DataResource]):  # noqa: UP046
         return iter(self._items)
 
 
-class GroupedAPIHandler(Generic[DataResource]):  # noqa: UP046
+class GroupedAPIHandler(_ResourceEventHandler, Generic[DataResource]):  # noqa: UP046
     """Represent a group of deCONZ API items."""
-
-    resource_group: ResourceGroup
 
     def __init__(
         self, gateway: DeconzSession, handlers: list[APIHandler[DataResource]]
@@ -173,27 +221,6 @@ class GroupedAPIHandler(Generic[DataResource]):  # noqa: UP046
         }
 
         self._event_subscribe()
-
-    def _event_subscribe(self) -> None:
-        """Post initialization method."""
-        self.gateway.events.subscribe(
-            self.process_event,
-            event_filter=(EventType.ADDED, EventType.CHANGED),
-            resource_filter=self.resource_group,
-        )
-
-    def process_raw(self, raw: dict[str, dict[str, Any]]) -> None:
-        """Process full data."""
-        for id, raw_item in raw.items():
-            self.process_item(id, raw_item)
-
-    def process_event(self, event: Event) -> None:
-        """Process event."""
-        if event.type == EventType.CHANGED and event.id in self:
-            self.process_item(event.id, event.changed_data)
-
-        elif event.type == EventType.ADDED and event.id not in self:
-            self.process_item(event.id, event.added_data)
 
     def process_item(self, id: str, raw: dict[str, Any]) -> None:
         """Process item data."""
@@ -214,7 +241,7 @@ class GroupedAPIHandler(Generic[DataResource]):  # noqa: UP046
         self,
         callback: CallbackType,
         event_filter: tuple[EventType, ...] | EventType | None = None,
-        id_filter: tuple[str] | str | None = None,
+        id_filter: tuple[str, ...] | str | None = None,
     ) -> UnsubscribeType:
         """Subscribe to state changes for all grouped handler resources."""
         subscribers = [

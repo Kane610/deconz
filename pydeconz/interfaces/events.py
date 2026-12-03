@@ -47,19 +47,35 @@ class EventHandler:
         if isinstance(resource_filter, ResourceGroup):
             resource_filter = (resource_filter,)
 
-        subscription = (callback, event_filter, resource_filter)
+        def notify(event: Event) -> None:
+            callback(event)
+
+        subscription = (notify, event_filter, resource_filter)
         self._subscribers.append(subscription)
+        registration: tuple[EventHandler, SubscriptionType] | None = (
+            self,
+            subscription,
+        )
 
         def unsubscribe() -> None:
-            self._subscribers.remove(subscription)
+            nonlocal registration
+            if registration is None:
+                return
+            handler, registered_subscription = registration
+            registration = None
+            handler._subscribers.remove(registered_subscription)
 
         return unsubscribe
 
     def handler(self, raw: dict[str, Any]) -> None:
         """Receive event from websocket and pass it along to subscribers."""
-        event = Event.from_dict(raw)
+        try:
+            event = Event.from_dict(raw)
+        except ValueError:
+            LOGGER.warning("Ignoring unsupported deCONZ event resource or type")
+            return
 
-        for callback, event_filter, resource_filter in self._subscribers:
+        for callback, event_filter, resource_filter in tuple(self._subscribers):
             if event_filter is not None and event.type not in event_filter:
                 continue
 

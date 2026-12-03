@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
-SubscriptionType = Callable[..., None]
+SubscriptionType = Callable[[], None]
 UnsubscribeType = Callable[[], None]
 
 
@@ -36,7 +36,7 @@ class APIItem:
         return f"/{self.resource_group}/{self.resource_id}"
 
     def register_callback(self, callback: SubscriptionType) -> None:
-        """Register callback for signalling."""
+        """Register a synchronous callback invoked without arguments."""
         self._callbacks.append(callback)
 
     def remove_callback(self, callback: SubscriptionType) -> None:
@@ -45,36 +45,54 @@ class APIItem:
             self._callbacks.remove(callback)
 
     def subscribe(self, callback: SubscriptionType) -> UnsubscribeType:
-        """Subscribe to events.
+        """Subscribe a synchronous callback invoked without arguments.
 
-        Return function to unsubscribe.
+        Return a function to unsubscribe.
         """
-        self._subscribers.append(callback)
+
+        def notify() -> None:
+            callback()
+
+        self._subscribers.append(notify)
+        subscription: tuple[APIItem, SubscriptionType] | None = (self, notify)
 
         def unsubscribe() -> None:
             """Unsubscribe callback."""
-            self._subscribers.remove(callback)
+            nonlocal subscription
+            if subscription is None:
+                return
+            item, registered_callback = subscription
+            subscription = None
+            item._subscribers.remove(registered_callback)
 
         return unsubscribe
 
-    def update(self, raw: dict[str, dict[str, Any]]) -> None:
+    def update(self, raw: dict[str, Any]) -> None:
         """Update input attr in self.
 
-        Store a set of keys with changed values.
+        Store the keys present in the update, even if their values are unchanged.
         """
-        changed_keys = set()
+        changed_keys: set[str] = set()
 
         for k, v in raw.items():
             changed_keys.add(k)
 
-            if isinstance(self.raw.get(k), dict) and isinstance(v, dict):
-                changed_keys.update(set(v.keys()))
-                self.raw[k].update(v)
+            if isinstance(v, dict):
+                changed_keys.update(v)
+                if isinstance(self.raw.get(k), dict):
+                    self.raw[k].update(v)
+                    continue
 
-            else:
-                self.raw[k] = v
+            self.raw[k] = v
 
         self.changed_keys = changed_keys
 
         for callback in self._callbacks + self._subscribers:
-            callback()
+            try:
+                callback()
+            except Exception as err:
+                LOGGER.error(
+                    "Resource callback failed for %s (%s)",
+                    self.resource_id,
+                    type(err).__name__,
+                )
