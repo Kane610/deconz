@@ -56,8 +56,8 @@ with ``subscribe()``, which returns an unsubscribe function. Resource callbacks
 are synchronous and receive no arguments. Resource and event unsubscribe
 functions may be called more than once. Each
 subscription can be removed independently, even when the same callback was
-registered multiple times. Once an individual resource is unsubscribed, keeping
-its unsubscribe function does not itself retain the resource or callback.
+registered multiple times. Once an individual resource or event is unsubscribed,
+keeping its unsubscribe function does not itself retain its handler or callback.
 Event delivery uses the subscriptions present when dispatch starts, so changes
 during a callback apply to the next event.
 Exceptions from individual resource callbacks are logged and do not prevent

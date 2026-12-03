@@ -3,8 +3,10 @@
 pytest --cov-report term-missing --cov=pydeconz.interfaces.events tests/test_events.py
 """
 
+import gc
 import logging
 from unittest.mock import Mock
+import weakref
 
 import pytest
 
@@ -83,6 +85,30 @@ async def test_event_unsubscribe_preserves_identical_subscription():
 
     callback.assert_called_once()
     unsubscribe_second()
+
+
+def test_event_unsubscribe_releases_handler_and_callback():
+    """A retained unsubscribe function must not retain an inactive subscription."""
+
+    class Subscriber:
+        def callback(self, event):
+            pass
+
+    handler = EventHandler(gateway=Mock())
+    subscriber = Subscriber()
+    handler_ref = weakref.ref(handler)
+    subscriber_ref = weakref.ref(subscriber)
+    unsubscribe = handler.subscribe(subscriber.callback)
+    del handler, subscriber
+    gc.collect()
+
+    assert handler_ref() is not None
+    assert subscriber_ref() is not None
+    unsubscribe()
+    gc.collect()
+    assert handler_ref() is None
+    assert subscriber_ref() is None
+    unsubscribe()
 
 
 async def test_event_unsubscribe_removes_the_correct_registration():

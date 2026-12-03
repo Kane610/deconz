@@ -52,14 +52,18 @@ class EventHandler:
 
         subscription = (notify, event_filter, resource_filter)
         self._subscribers.append(subscription)
-        subscribed = True
+        registration: tuple[EventHandler, SubscriptionType] | None = (
+            self,
+            subscription,
+        )
 
         def unsubscribe() -> None:
-            nonlocal subscribed
-            if not subscribed:
+            nonlocal registration
+            if registration is None:
                 return
-            subscribed = False
-            self._subscribers.remove(subscription)
+            handler, registered_subscription = registration
+            registration = None
+            handler._subscribers.remove(registered_subscription)
 
         return unsubscribe
 
