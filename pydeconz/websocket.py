@@ -179,6 +179,7 @@ class WSClient:
             self._retry_timer = None
         for task in tuple(self._background_tasks):
             task.cancel()
+        self._data.clear()
         LOGGER.info("Shutting down connection to deCONZ (%s)", self.host)
 
     async def wait_closed(self) -> None:

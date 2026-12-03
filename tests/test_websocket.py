@@ -142,6 +142,56 @@ async def test_wait_closed_waits_for_connection_cleanup():
         await asyncio.wait_for(close_task, timeout=1)
 
 
+async def test_restart_does_not_deliver_messages_from_stopped_connection(
+    aiohttp_server,
+):
+    """Drop undelivered messages when a stopped client is restarted."""
+    first_callback = asyncio.Event()
+    received = asyncio.Event()
+    connections = 0
+    callback_count = 0
+    delivered = []
+
+    async def websocket_handler(request):
+        nonlocal connections
+        connections += 1
+        websocket = web.WebSocketResponse()
+        await websocket.prepare(request)
+        await websocket.send_json({"connection": connections})
+        async for _ in websocket:
+            pass
+        return websocket
+
+    app = web.Application()
+    app.router.add_get("/", websocket_handler)
+    server = await aiohttp_server(app)
+
+    async def on_signal(signal):
+        nonlocal callback_count
+        if signal != Signal.DATA:
+            return
+        callback_count += 1
+        if callback_count == 1:
+            first_callback.set()
+            await asyncio.Event().wait()
+        delivered.append(client.data)
+        received.set()
+
+    async with aiohttp.ClientSession() as session:
+        client = WSClient(session, server.host, server.port, on_signal)
+        client.start()
+        try:
+            await asyncio.wait_for(first_callback.wait(), timeout=1)
+            client.stop()
+            await asyncio.wait_for(client.wait_closed(), timeout=1)
+            client.start()
+            await asyncio.wait_for(received.wait(), timeout=1)
+            assert delivered == [{"connection": 2}]
+        finally:
+            client.stop()
+            await asyncio.wait_for(client.wait_closed(), timeout=1)
+
+
 async def test_reconnect_after_server_closes_socket(aiohttp_server):
     """An unexpected disconnect still triggers an immediate reconnect."""
     reconnected = asyncio.Event()

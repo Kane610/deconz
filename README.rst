@@ -41,8 +41,9 @@ closing it. ``gateway.connection_config`` contains the connection settings;
 the WebSocket connection, and ``close()`` cancels the connection and pending
 retries without waiting for shutdown. Use ``await gateway.async_close()`` to
 wait for connection and callback tasks to finish before closing the HTTP
-session. Calling ``start()`` again while it is already started does not create
-another connection. The WebSocket port is taken from the gateway configuration
+session. Undelivered WebSocket messages are discarded when stopping. Calling
+``start()`` again while it is already started does not create another
+connection. The WebSocket port is taken from the gateway configuration
 loaded by ``refresh_state()``, or can be supplied to
 ``start(websocketport=...)``.
 
