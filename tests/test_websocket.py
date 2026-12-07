@@ -2,13 +2,149 @@
 
 import asyncio
 import logging
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import aiohttp
 from aiohttp import web
 import pytest
 
-from pydeconz.websocket import Signal, WSClient
+from pydeconz.websocket import Signal, State, WSClient
+
+
+async def test_data_returns_empty_dict_when_queue_is_empty():
+    """Return an empty payload when there is no queued websocket message."""
+    client = WSClient(Mock(), "host", 80, AsyncMock())
+
+    assert client.data == {}
+
+
+async def test_running_returns_when_already_connected():
+    """Avoid opening another websocket while already connected."""
+    session = Mock()
+    client = WSClient(session, "host", 80, AsyncMock())
+    client.set_state(State.RUNNING)
+
+    await client.running()
+
+    session.ws_connect.assert_not_called()
+    assert client.state == State.RUNNING
+
+
+@pytest.mark.parametrize(
+    ("message_type", "log_message"),
+    [
+        (aiohttp.WSMsgType.CLOSED, "Connection closed"),
+        (aiohttp.WSMsgType.ERROR, "Websocket error"),
+    ],
+)
+async def test_running_logs_socket_terminal_messages(message_type, log_message, caplog):
+    """Log terminal websocket messages and schedule the normal reconnect."""
+
+    class Connection:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if hasattr(self, "sent"):
+                raise StopAsyncIteration
+            self.sent = True
+            return SimpleNamespace(type=message_type)
+
+    session = Mock()
+    session.ws_connect.return_value = Connection()
+    client = WSClient(session, "host", 80, AsyncMock())
+    caplog.set_level(logging.WARNING)
+
+    await client.running()
+    client.stop()
+    await client.wait_closed()
+
+    assert log_message in caplog.text
+
+
+async def test_running_closes_socket_if_stopped_while_receiving():
+    """Close the socket without retrying when stop arrives during iteration."""
+
+    class Connection:
+        closed = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            client.set_state(State.STOPPED)
+            return SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data="{}")
+
+        async def close(self):
+            self.closed = True
+
+    connection = Connection()
+    session = Mock()
+    session.ws_connect.return_value = connection
+    client = WSClient(session, "host", 80, AsyncMock())
+
+    await client.running()
+    await client.wait_closed()
+
+    assert connection.closed
+    assert client.state == State.STOPPED
+
+
+@pytest.mark.parametrize(
+    ("failure", "log_message"),
+    [
+        (aiohttp.ClientConnectorError(None, OSError("offline")), "not accessible"),
+        (ValueError("invalid message"), "Unexpected error"),
+    ],
+)
+async def test_running_logs_connection_errors(failure, log_message, caplog):
+    """Log connection failures and stop cleanly before the scheduled retry."""
+
+    class FailedConnection:
+        async def __aenter__(self):
+            raise failure
+
+        async def __aexit__(self, *args):
+            return False
+
+    session = Mock()
+    session.ws_connect.return_value = FailedConnection()
+    client = WSClient(session, "host", 80, AsyncMock())
+    caplog.set_level(logging.ERROR)
+
+    await client.running()
+    client.stop()
+    await client.wait_closed()
+
+    assert log_message in caplog.text
+
+
+async def test_retry_signals_failed_reconnection():
+    """Signal another state change when a reconnect attempt also fails."""
+    callback = AsyncMock()
+    client = WSClient(Mock(), "host", 80, callback)
+    client.set_state(State.RUNNING)
+    client.retry()
+
+    client.retry()
+    await asyncio.sleep(0)
+    client.stop()
+    await client.wait_closed()
+
+    callback.assert_awaited_once_with(Signal.CONNECTION_STATE)
 
 
 async def test_background_task_failure_is_logged(caplog):

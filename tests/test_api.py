@@ -13,10 +13,32 @@ import aiohttp
 import pytest
 
 from pydeconz import DeconzSession
-from pydeconz.interfaces.api_handlers import ID_FILTER_ALL, SubscriptionHandler
+from pydeconz.interfaces.api_handlers import (
+    ID_FILTER_ALL,
+    SubscriptionHandler,
+    _ResourceEventHandler,
+)
 from pydeconz.interfaces.events import EventType
 from pydeconz.models import ResourceGroup
 from pydeconz.models.api import APIItem
+
+
+def test_resource_event_handler_abstract_methods_raise():
+    """Raise when a concrete handler delegates its required methods to the base."""
+
+    class IncompleteHandler(_ResourceEventHandler):
+        def __iter__(self):
+            return super().__iter__()
+
+        def process_item(self, id, raw):
+            super().process_item(id, raw)
+
+    handler = IncompleteHandler()
+
+    with pytest.raises(NotImplementedError):
+        iter(handler)
+    with pytest.raises(NotImplementedError):
+        handler.process_item("1", {})
 
 
 @pytest.mark.parametrize("initial", [{}, {"state": None}, {"state": "unavailable"}])
