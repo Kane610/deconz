@@ -1,6 +1,14 @@
 """Python library to connect deCONZ and Home Assistant to work together."""
 
-from asyncio import Task, create_task, get_running_loop
+from asyncio import (
+    CancelledError,
+    Task,
+    TimerHandle,
+    create_task,
+    gather,
+    get_running_loop,
+    shield,
+)
 from collections import deque
 from collections.abc import Callable, Coroutine
 import enum
@@ -50,11 +58,14 @@ class WSClient:
 
         self.loop = get_running_loop()
         self._background_tasks: set[Task[Any]] = set()
+        self._running_task: Task[Any] | None = None
+        self._retry_timer: TimerHandle | None = None
+        self._restart_requested = False
 
         self._data: deque[dict[str, Any]] = deque()
         self._state = self._previous_state = State.NONE
 
-    def create_background_task(self, target: Coroutine[Any, Any, Any]) -> None:
+    def create_background_task(self, target: Coroutine[Any, Any, Any]) -> Task[Any]:
         """Save a reference to the result of target.
 
         To avoid a task disappearing mid-execution.
@@ -64,7 +75,17 @@ class WSClient:
         """
         task = create_task(target)
         self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        task.add_done_callback(self._background_task_finished)
+        return task
+
+    def _background_task_finished(self, task: Task[Any]) -> None:
+        """Report unexpected task errors and release the task reference."""
+        self._background_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            LOGGER.error("WebSocket background task failed", exc_info=error)
+        if self._restart_requested and self.is_closed:
+            self._restart_requested = False
+            self.start()
 
     @property
     def data(self) -> dict[str, Any]:
@@ -79,6 +100,13 @@ class WSClient:
         """State of websocket."""
         return self._state
 
+    @property
+    def is_closed(self) -> bool:
+        """Return whether a stopped connection has finished its tasks."""
+        return self._state == State.STOPPED and all(
+            task.done() for task in self._background_tasks
+        )
+
     def set_state(self, value: State) -> None:
         """Set state of websocket and store previous state."""
         self._previous_state = self._state
@@ -91,8 +119,19 @@ class WSClient:
         )
 
     def start(self) -> None:
-        """Start websocket and update its state."""
-        self.create_background_task(self.running())
+        """Start websocket, waiting for any previous shutdown to finish."""
+        if self._state == State.STOPPED and not self.is_closed:
+            self._restart_requested = True
+            return
+        self._restart_requested = False
+        if self._running_task is not None and not self._running_task.done():
+            return
+        if self._retry_timer is not None:
+            self._retry_timer.cancel()
+            self._retry_timer = None
+        if self._state == State.STOPPED:
+            self.set_state(State.NONE)
+        self._running_task = self.create_background_task(self.running())
 
     async def running(self) -> None:
         """Start websocket connection."""
@@ -117,7 +156,7 @@ class WSClient:
                         self.create_background_task(
                             self.session_handler_callback(Signal.DATA)
                         )
-                        LOGGER.debug(msg.data)
+                        LOGGER.debug("Received websocket message from %s", self.host)
                         continue
 
                     if msg.type == aiohttp.WSMsgType.CLOSED:
@@ -140,9 +179,29 @@ class WSClient:
             self.retry()
 
     def stop(self) -> None:
-        """Close websocket connection."""
+        """Close websocket connection and cancel any queued restart."""
+        self._restart_requested = False
+        if self._state == State.STOPPED:
+            return
         self.set_state(State.STOPPED)
+        if self._retry_timer is not None:
+            self._retry_timer.cancel()
+            self._retry_timer = None
+        for task in tuple(self._background_tasks):
+            task.cancel()
+        self._data.clear()
         LOGGER.info("Shutting down connection to deCONZ (%s)", self.host)
+
+    async def wait_closed(self) -> None:
+        """Wait for the connection and callback tasks to finish."""
+        results = await shield(
+            gather(*tuple(self._background_tasks), return_exceptions=True)
+        )
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(
+                result, CancelledError
+            ):
+                raise result
 
     def retry(self) -> None:
         """Retry to connect to deCONZ.
@@ -162,7 +221,6 @@ class WSClient:
 
         if self._previous_state == State.RUNNING:
             LOGGER.info("Reconnecting to deCONZ (%s)", self.host)
-            self.start()
-            return
 
-        self.loop.call_later(RETRY_TIMER, self.start)
+        delay = 0 if self._previous_state == State.RUNNING else RETRY_TIMER
+        self._retry_timer = self.loop.call_later(delay, self.start)
