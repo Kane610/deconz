@@ -140,6 +140,10 @@ Run the isolated CI checks locally with:
    ./script/check.sh
 
 This verifies the lockfile, linting, formatting, typing, tests, and an installed wheel including its CLI and ``py.typed`` marker.
+Pytest runs with two parallel workers by default, including in CI, this check,
+and the VS Code test task. Run the full suite locally with
+``uv run --locked pytest tests --doctest-modules``. Use ``-n 0`` to run
+serially, for example when debugging individual tests.
 
 Maintenance commands:
 
