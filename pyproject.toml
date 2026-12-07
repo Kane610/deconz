@@ -62,7 +62,7 @@ include = ["pydeconz*"]
 "pydeconz" = ["py.typed"]
 
 [tool.coverage.report]
-fail_under = 95
+fail_under = 100
 exclude_also = [
     "if TYPE_CHECKING:"
 ]
