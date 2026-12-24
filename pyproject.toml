@@ -44,7 +44,7 @@ test = [
 ]
 dev = [
     {include-group = "test"},
-    "prek==0.6.1",
+    "prek==0.6.2",
     "uv==0.13.15",
 ]
 
